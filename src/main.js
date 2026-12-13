@@ -1,0 +1,1106 @@
+import './styles.css';
+import {
+  IS_DEMO_MODE,
+  supabase,
+  loginDemoRole,
+  loginWithGoogle,
+  requestEmailOtp,
+  verifyEmailOtp,
+  logout,
+  getBootstrap,
+  getSignedImageUrl,
+  listTickets,
+  createTicket,
+  getTicketDetail,
+  updateTicketStatus,
+  reassignTicket,
+  addComment,
+  updateMyProfile,
+  generateLinkCode,
+  addLocationToConfig,
+  getDashboardStats,
+  getAdminAllData,
+  adminSaveUser,
+  adminSaveCategory,
+  adminSaveConfig,
+  adminResolveError,
+  subscribeTicketsRealtime
+} from './lib/api.js';
+import { compressImageFile } from './lib/imageCompressor.js';
+import { drawQrPosterToCanvas, buildLocationQrUrl } from './lib/qr.js';
+import { formatBangkokDateTime } from './lib/sla.js';
+
+const STATE = {
+  bootstrap: null,
+  user: null,
+  tickets: [],
+  createImages: [],
+  resolveImages: [],
+  ratingValue: 5,
+  realtimeChannel: null,
+  searchTimer: null
+};
+
+/* ================= HELPERS ================= */
+const $ = (id) => document.getElementById(id);
+
+function setLoading(on) {
+  $('loadingBar').classList.toggle('hidden', !on);
+}
+
+function showToast(msg, type = '') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast' + (type ? ` ${type}` : '');
+  el.classList.remove('hidden');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 3800);
+}
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const STATUS_LABELS = {
+  New: 'ใหม่',
+  'In Progress': 'กำลังซ่อม',
+  Pending: 'พักงาน',
+  Resolved: 'รอตรวจรับ',
+  Reopened: 'เปิดใหม่',
+  Closed: 'ปิดงานแล้ว',
+  Cancelled: 'ยกเลิก'
+};
+
+const PRIORITY_LABELS = {
+  Critical: 'ฉุกเฉิน',
+  High: 'เร่งด่วน',
+  Medium: 'ปกติ',
+  Low: 'ไม่เร่งด่วน'
+};
+
+function statusClass(st) {
+  return 'st-' + String(st || '').replace(/\s+/g, '-');
+}
+
+function statusLabel(st) {
+  return STATUS_LABELS[st] || String(st || '-');
+}
+
+function priorityLabel(pr) {
+  return PRIORITY_LABELS[pr] || String(pr || '-');
+}
+
+function sanitizeFileName(str) {
+  return String(str || 'location').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60);
+}
+
+async function runWithLoading(fn) {
+  setLoading(true);
+  try {
+    return await fn();
+  } catch (err) {
+    showToast(err?.message || String(err), 'error');
+    throw err;
+  } finally {
+    setLoading(false);
+  }
+}
+
+/* ================= DEEP-LINK PRESERVATION ACROSS AUTH ================= */
+function captureUrlDeepLink() {
+  const qs = new URLSearchParams(window.location.search);
+  const params = {
+    ticketId: (qs.get('ticketId') || '').trim(),
+    action: (qs.get('action') || '').trim(),
+    location: (qs.get('location') || '').trim(),
+    category: (qs.get('category') || '').trim(),
+    assetId: (qs.get('assetId') || '').trim()
+  };
+  if (params.ticketId || params.action || params.location || params.category || params.assetId) {
+    sessionStorage.setItem('HD_PENDING_DEEPLINK', JSON.stringify(params));
+  }
+}
+
+function consumePendingDeepLink() {
+  const raw = sessionStorage.getItem('HD_PENDING_DEEPLINK');
+  if (!raw) return null;
+  sessionStorage.removeItem('HD_PENDING_DEEPLINK');
+  if (window.location.search) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+/* ================= BOOTSTRAP & AUTH ================= */
+async function initApp() {
+  captureUrlDeepLink();
+  if ('serviceWorker' in navigator && !IS_DEMO_MODE) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  try {
+    const data = await runWithLoading(() => getBootstrap());
+    STATE.bootstrap = data;
+    $('loginAppName').textContent = data.appName;
+    $('appTitle').textContent = data.appName;
+
+    if (IS_DEMO_MODE) {
+      $('demoNotice').classList.remove('hidden');
+      $('demoRoleBar').classList.remove('hidden');
+      $('demoBannerTop').classList.remove('hidden');
+      $('realtimeBadge').textContent = 'Demo Mode';
+    }
+
+    if (!data.authenticated) {
+      STATE.user = null;
+      const dl = consumePendingDeepLink();
+      if (dl && (dl.action === 'create' || dl.location || dl.category || dl.assetId)) {
+        openGuestCreateView(dl);
+        return;
+      }
+      if (dl?.ticketId) {
+        sessionStorage.setItem('HD_PENDING_DEEPLINK', JSON.stringify(dl));
+      }
+      showLoginView();
+      return;
+    }
+
+    STATE.user = data.user;
+    renderAuthenticatedShell(data);
+
+    if (!STATE.realtimeChannel) {
+      STATE.realtimeChannel = subscribeTicketsRealtime(() => {
+        if (!$('sec-tickets').classList.contains('hidden')) loadTickets(true);
+      });
+    }
+
+    const dl = consumePendingDeepLink();
+    if (dl && (dl.action === 'create' || dl.location || dl.category || dl.assetId)) {
+      applyQrPrefill(dl);
+      switchTab('create');
+      loadTickets(true);
+      return;
+    }
+
+    switchTab('tickets');
+    if (dl?.ticketId) {
+      openTicketDetail(dl.ticketId);
+    }
+  } catch {
+    showLoginView();
+  }
+}
+
+function showLoginView() {
+  $('appView').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+}
+
+function populateCreateFormOptions(data, user) {
+  const catHtml = (data.categories || []).map((c) => `<option value="${esc(c.category_id)}">${esc(c.category_name)}</option>`).join('');
+  $('fCategory').innerHTML = '<option value="">-- เลือกหมวดหมู่ --</option>' + catHtml;
+  $('qrCategorySelect').innerHTML = '<option value="">-- ให้ผู้แจ้งเลือกเอง --</option>' + catHtml;
+
+  const depts = [...(data.departments || [])];
+  if (user?.department && !depts.includes(user.department)) depts.unshift(user.department);
+  if (!user && !depts.includes('บุคคลทั่วไป')) depts.unshift('บุคคลทั่วไป');
+  $('fDepartment').innerHTML = depts.map((d) => {
+    const selected = user ? d === user.department : d === 'บุคคลทั่วไป';
+    return `<option value="${esc(d)}"${selected ? ' selected' : ''}>${esc(d)}</option>`;
+  }).join('');
+
+  $('fContactPhone').value = user?.phone || '';
+  refreshLocationSuggestions(data.locations || []);
+}
+
+function openGuestCreateView(prefillParams = null) {
+  const data = STATE.bootstrap || { categories: [], departments: [], locations: [] };
+  STATE.user = null;
+
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+
+  $('navUserName').textContent = '';
+  $('navUserRole').textContent = 'บุคคลทั่วไป (ไม่ต้องเข้าสู่ระบบ)';
+  $('btnOpenProfile').classList.add('hidden');
+  $('btnLogout').classList.add('hidden');
+  $('btnOpenLogin').classList.remove('hidden');
+
+  $('tabTickets').classList.add('hidden');
+  $('tabDashboard').classList.add('hidden');
+  $('tabQrCode').classList.add('hidden');
+  $('tabAdmin').classList.add('hidden');
+  $('tabCreate').classList.remove('hidden');
+
+  $('guestReporterGroup').classList.remove('hidden');
+  $('fReporterName').required = true;
+  $('guestSuccessBox').classList.add('hidden');
+  $('createTicketForm').classList.remove('hidden');
+  $('btnCancelCreate').textContent = 'กลับหน้าเข้าสู่ระบบ';
+
+  populateCreateFormOptions(data, null);
+  switchTab('create');
+  if (prefillParams) applyQrPrefill(prefillParams);
+  else setTimeout(() => $('fReporterName').focus(), 100);
+}
+
+function renderAuthenticatedShell(data) {
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+
+  const u = data.user;
+  $('navUserName').textContent = u.full_name;
+  $('navUserRole').textContent = u.role;
+  $('btnOpenProfile').classList.remove('hidden');
+  $('btnLogout').classList.remove('hidden');
+  $('btnOpenLogin').classList.add('hidden');
+
+  const isTechOrAdmin = u.role === 'Technician' || u.role === 'Admin';
+  const isAdmin = u.role === 'Admin';
+  $('tabTickets').classList.remove('hidden');
+  $('tabCreate').classList.remove('hidden');
+  $('tabDashboard').classList.toggle('hidden', !isTechOrAdmin);
+  $('tabQrCode').classList.toggle('hidden', !isTechOrAdmin);
+  $('tabAdmin').classList.toggle('hidden', !isAdmin);
+  $('filterScope').classList.toggle('hidden', !isTechOrAdmin);
+
+  $('guestReporterGroup').classList.add('hidden');
+  $('fReporterName').required = false;
+  $('fReporterName').value = '';
+  $('guestSuccessBox').classList.add('hidden');
+  $('createTicketForm').classList.remove('hidden');
+  $('btnCancelCreate').textContent = 'ยกเลิก';
+
+  populateCreateFormOptions(data, u);
+
+  if (!$('qrBaseUrl').value) $('qrBaseUrl').value = data.webAppUrl;
+  if (!$('qrLocationInput').value && data.locations?.length) $('qrLocationInput').value = data.locations[0];
+}
+
+function refreshLocationSuggestions(locations) {
+  $('locationSuggestions').innerHTML = (locations || []).map((loc) => `<option value="${esc(loc)}">`).join('');
+}
+
+function applyQrPrefill(params) {
+  if (params.location) $('fLocation').value = params.location;
+  if (params.assetId) $('fAssetId').value = params.assetId;
+  if (params.category) $('fCategory').value = params.category;
+
+  const parts = [];
+  if (params.location) parts.push(`สถานที่: ${params.location}`);
+  if (params.assetId) parts.push(`ครุภัณฑ์: ${params.assetId}`);
+  if (params.category) {
+    const found = (STATE.bootstrap.categories || []).find((c) => c.category_id === params.category);
+    if (found) parts.push(`หมวดหมู่: ${found.category_name}`);
+  }
+  if (parts.length > 0) {
+    $('qrScanBannerText').innerHTML = `📍 <b>สแกนแจ้งซ่อมจาก QR Code</b> — ${esc(parts.join(' | '))}`;
+    $('qrScanBanner').classList.remove('hidden');
+    setTimeout(() => $('fDescription').focus(), 150);
+  }
+}
+
+function clearQrPrefill() {
+  $('fLocation').value = '';
+  $('fAssetId').value = '';
+  $('fCategory').value = '';
+  $('qrScanBanner').classList.add('hidden');
+}
+
+/* ================= NAVIGATION ================= */
+function switchTab(tab) {
+  if (!STATE.user && tab !== 'create') {
+    showLoginView();
+    return;
+  }
+  ['tickets', 'create', 'dashboard', 'qrcode', 'admin'].forEach((name) => {
+    $('sec-' + name).classList.toggle('hidden', name !== tab);
+  });
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  if (tab === 'tickets') loadTickets();
+  if (tab === 'dashboard') loadDashboard();
+  if (tab === 'qrcode') initQrStudioView();
+  if (tab === 'admin') loadAdminData();
+}
+
+/* ================= TICKETS LIST & CREATE ================= */
+async function loadTickets(silent = false) {
+  const filters = {
+    search: $('filterSearch').value.trim(),
+    scope: $('filterScope').value,
+    status: $('filterStatus').value,
+    priority: $('filterPriority').value
+  };
+  const fn = () => listTickets(filters, STATE.user, STATE.bootstrap.cfg);
+  STATE.tickets = silent ? await fn() : await runWithLoading(fn);
+  renderTicketList();
+}
+
+function renderTicketList() {
+  const el = $('ticketList');
+  if (STATE.tickets.length === 0) {
+    el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--ink-soft);">ไม่พบรายการใบแจ้งซ่อมตามเงื่อนไขที่เลือก</div>';
+    return;
+  }
+  el.innerHTML = STATE.tickets.map((t) => {
+    const isNeutral = t.status === 'Closed' || t.status === 'Cancelled';
+    const isCriticalAnim = !isNeutral && t.priority === 'Critical';
+    const isNewAnim = !isNeutral && t.status === 'New';
+    const cardClasses = [
+      'ticket-item',
+      isNeutral ? 'card-neutral' : `prio-${esc(t.priority)}`,
+      isCriticalAnim ? 'anim-critical' : (isNewAnim ? 'anim-new' : '')
+    ].filter(Boolean).join(' ');
+    const statusBeacon = isNewAnim ? '<span class="badge-beacon badge-beacon-new" aria-hidden="true"></span>' : '';
+    const prioBeacon = isCriticalAnim ? '<span class="badge-beacon badge-beacon-critical" aria-hidden="true"></span>' : '';
+    return `
+    <div class="${cardClasses}" data-open-ticket="${esc(t.ticket_id)}">
+      <div class="ticket-top">
+        <div class="ticket-badges">
+          <span class="ticket-id">${esc(t.ticket_id)}</span>
+          <span class="badge ${statusClass(t.status)}">${statusBeacon}${esc(statusLabel(t.status))}</span>
+          <span class="badge pr-${esc(t.priority)}">${prioBeacon}${esc(priorityLabel(t.priority))}</span>
+        </div>
+        <span class="badge sla-${esc(t.sla?.state || 'NA')}">${esc(t.sla?.label || '-')}</span>
+      </div>
+      <div class="ticket-desc">${esc(t.description)}</div>
+      <div class="ticket-meta">
+        <span>หมวด: <b>${esc(t.issue_category)}</b></span>
+        <span>สถานที่: ${esc(t.location || '-')}</span>
+        <span>ผู้แจ้ง: ${esc(t.reporter_name)}</span>
+        <span>ช่าง: ${esc(t.assigned_tech_name)}</span>
+        <span>แจ้งเมื่อ: ${esc(formatBangkokDateTime(t.date_time))}</span>
+      </div>
+    </div>
+  `;
+  }).join('');
+}
+
+async function handleImageSelection(inputEl, target) {
+  const files = Array.from(inputEl.files || []);
+  const maxImages = STATE.bootstrap?.maxImages || 5;
+  const maxKb = STATE.bootstrap?.maxImageKb || 500;
+  const list = target === 'create' ? STATE.createImages : STATE.resolveImages;
+
+  if (list.length + files.length > maxImages) {
+    showToast(`แนบรูปได้สูงสุด ${maxImages} รูปต่อครั้ง`, 'error');
+    inputEl.value = '';
+    return;
+  }
+
+  await runWithLoading(async () => {
+    for (const file of files) {
+      const compressed = await compressImageFile(file, 1280, maxKb);
+      list.push(compressed);
+    }
+    renderThumbnails(target);
+  });
+  inputEl.value = '';
+}
+
+function renderThumbnails(target) {
+  const list = target === 'create' ? STATE.createImages : STATE.resolveImages;
+  const el = $(target === 'create' ? 'createThumbGrid' : 'resolveThumbGrid');
+  if (!el) return;
+  el.innerHTML = list.map((img, idx) => `
+    <div class="thumb-item">
+      <img src="${img.previewUrl}" alt="preview">
+      <button type="button" class="thumb-remove" data-rm-img="${target}:${idx}">×</button>
+    </div>
+  `).join('');
+}
+
+async function handleCreateTicket(ev) {
+  ev.preventDefault();
+  const isGuest = !STATE.user;
+  const reporterName = $('fReporterName').value.trim();
+  if (isGuest && !reporterName) {
+    showToast('กรุณาระบุชื่อ-นามสกุลผู้แจ้ง', 'error');
+    $('fReporterName').focus();
+    return;
+  }
+  const payload = {
+    reporter_name: reporterName,
+    category_id: $('fCategory').value,
+    priority: $('fPriority').value,
+    department: $('fDepartment').value,
+    contact_phone: $('fContactPhone').value.trim(),
+    location: $('fLocation').value.trim(),
+    asset_id: $('fAssetId').value.trim(),
+    description: $('fDescription').value.trim(),
+    images: STATE.createImages
+  };
+  const created = await runWithLoading(() => createTicket(payload, STATE.user));
+  showToast(`สร้างใบแจ้งซ่อม ${created.ticket_id} เรียบร้อยแล้ว`, 'success');
+  $('createTicketForm').reset();
+  clearQrPrefill();
+  STATE.createImages = [];
+  renderThumbnails('create');
+
+  if (isGuest) {
+    $('guestSuccessTicketId').textContent = created.ticket_id;
+    $('guestSuccessMeta').innerHTML = `
+      <div>ผู้แจ้ง: <b>${esc(created.reporter_name)}</b> • แผนก: ${esc(created.department || '-')}</div>
+      <div>หมวดหมู่: <b>${esc(created.issue_category || '-')}</b> • ระดับความสำคัญ: <span class="badge pr-${esc(created.priority)}">${esc(priorityLabel(created.priority))}</span></div>
+      <div>สถานที่: ${esc(created.location || '-')} • สถานะ: <span class="badge ${statusClass(created.status)}">${esc(statusLabel(created.status))}</span></div>
+      <div>กำหนดเสร็จตาม SLA (24/7): <b>${esc(formatBangkokDateTime(created.sla_due_at))}</b></div>
+    `;
+    $('createTicketForm').classList.add('hidden');
+    $('guestSuccessBox').classList.remove('hidden');
+    return;
+  }
+
+  $('fContactPhone').value = STATE.user.phone || '';
+  switchTab('tickets');
+}
+
+/* ================= TICKET DETAIL MODAL ================= */
+async function openTicketDetail(ticketId) {
+  STATE.resolveImages = [];
+  STATE.ratingValue = 5;
+  const detail = await runWithLoading(() => getTicketDetail(ticketId, STATE.user, STATE.bootstrap.cfg));
+  renderTicketModal(detail);
+  $('ticketModal').classList.remove('hidden');
+  loadPrivateGalleries(detail.ticket);
+}
+
+function renderTicketModal(detail) {
+  const t = detail.ticket;
+  const u = STATE.user;
+  const isAdmin = u.role === 'Admin';
+  const isTech = u.role === 'Technician';
+  const isReporter = t.reporter_id === u.user_id;
+
+  $('mdTicketId').textContent = t.ticket_id;
+  $('mdStatusBadge').textContent = statusLabel(t.status);
+  $('mdStatusBadge').className = `badge ${statusClass(t.status)}`;
+  $('mdSlaBadge').textContent = t.sla?.label || '-';
+  $('mdSlaBadge').className = `badge sla-${t.sla?.state || 'NA'}`;
+
+  let actionsHtml = '';
+  if ((isTech || isAdmin) && ['New', 'Pending', 'Reopened'].includes(t.status)) {
+    actionsHtml += `<button class="btn btn-primary btn-sm" data-quick-status="In Progress" data-tid="${esc(t.ticket_id)}">กดรับงาน / ดำเนินการต่อ</button> `;
+  }
+  if ((isTech || isAdmin) && t.status === 'In Progress') {
+    actionsHtml += `
+      <div style="margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-subtle);">
+        <div style="font-weight:600;margin-bottom:8px;">ดำเนินการใบงาน (Technician Actions)</div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <label>เหตุผลพักงาน (Pending) หรือสรุปการแก้ไขเมื่อปิดงานซ่อม (Resolved)</label>
+          <textarea id="actNotes" placeholder="กรอกรายละเอียดการแก้ไข หรือเหตุผลที่รออะไหล่/รอข้อมูล..."></textarea>
+        </div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label>รูปภาพหลักฐานหลังซ่อมเสร็จ (บังคับอย่างน้อย 1 รูปเมื่อกดซ่อมเสร็จ)</label>
+          <input type="file" id="fAfterImages" accept="image/jpeg,image/png,image/webp" multiple>
+          <div id="resolveThumbGrid" class="thumb-grid"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-warning btn-sm" id="btnSubmitPending" data-tid="${esc(t.ticket_id)}">พักงาน (Pending)</button>
+          <button class="btn btn-success btn-sm" id="btnSubmitResolve" data-tid="${esc(t.ticket_id)}">ซ่อมเสร็จสิ้น (Resolved)</button>
+        </div>
+      </div>`;
+  }
+  if ((isReporter || isAdmin) && t.status === 'Resolved') {
+    actionsHtml += `
+      <div style="margin-top:10px;padding:12px;border:1px solid #bbf7d0;border-radius:8px;background:var(--success-soft);">
+        <div style="font-weight:600;color:var(--success);margin-bottom:6px;">ตรวจรับงานซ่อมและประเมินความพึงพอใจ</div>
+        <div class="stars" id="ratingStars">${[1, 2, 3, 4, 5].map((n) => `<span class="star on" data-star="${n}">★</span>`).join('')}</div>
+        <div class="form-group" style="margin:8px 0;">
+          <input type="text" id="closeFeedback" placeholder="ข้อเสนอแนะเพิ่มเติม (หรือระบุเหตุผลหากต้องการเปิดงานใหม่)">
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-success btn-sm" id="btnSubmitClose" data-tid="${esc(t.ticket_id)}">ยืนยันปิดงาน (Closed)</button>
+          <button class="btn btn-danger btn-sm" id="btnSubmitReopen" data-tid="${esc(t.ticket_id)}">อาการเดิมยังไม่หาย (Reopen)</button>
+        </div>
+      </div>`;
+  }
+  if ((t.status === 'New' && (isReporter || isAdmin)) || (isAdmin && ['In Progress', 'Pending'].includes(t.status))) {
+    actionsHtml += `<div style="margin-top:8px;"><button class="btn btn-secondary btn-sm" id="btnSubmitCancel" data-tid="${esc(t.ticket_id)}">ยกเลิกใบแจ้งซ่อม</button></div>`;
+  }
+
+  let adminBox = '';
+  if (isAdmin && !['Closed', 'Cancelled'].includes(t.status)) {
+    const techOpts = (STATE.bootstrap.technicians || []).map((tech) => `<option value="${esc(tech.user_id)}"${tech.user_id === t.assigned_tech_id ? ' selected' : ''}>${esc(tech.full_name)}</option>`).join('');
+    adminBox = `
+      <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+        <div style="flex:1 1 160px;"><label>โอนงานให้ช่าง (Admin)</label><select id="admReassignTech">${techOpts}</select></div>
+        <div style="flex:1 1 120px;"><label>ปรับความสำคัญ</label><select id="admReassignPrio">${['Low', 'Medium', 'High', 'Critical'].map((p) => `<option value="${p}"${p === t.priority ? ' selected' : ''}>${esc(priorityLabel(p))}</option>`).join('')}</select></div>
+        <button class="btn btn-secondary btn-sm" id="btnSubmitReassign" data-tid="${esc(t.ticket_id)}">บันทึกการมอบหมาย</button>
+      </div>`;
+  }
+
+  const commentsHtml = (detail.comments || []).map((c) => `
+    <div class="comment-item${c.is_internal ? ' internal' : ''}">
+      <div class="comment-head">
+        <span><b>${esc(c.author_name)}</b> (${esc(c.author_role)})${c.is_internal ? ' — <i>บันทึกภายในทีมช่าง</i>' : ''}</span>
+        <span>${esc(formatBangkokDateTime(c.created_at))}</span>
+      </div>
+      <div>${esc(c.message)}</div>
+    </div>
+  `).join('') || '<div style="font-size:12.5px;color:var(--ink-soft);">ยังไม่มีข้อความโต้ตอบ</div>';
+
+  const logsHtml = (detail.logs || []).map((l) => `
+    <div style="font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);">
+      <b>${esc(formatBangkokDateTime(l.timestamp))}</b> • ${esc(l.action_by_name)} • <b>${esc(l.action_type)}</b>
+      ${l.new_status ? `(${esc(l.old_status ? statusLabel(l.old_status) : '-')} → ${esc(statusLabel(l.new_status))})` : ''}${l.remark ? ` — ${esc(l.remark)}` : ''}
+    </div>
+  `).join('');
+
+  $('ticketModalBody').innerHTML = `
+    <div class="detail-grid">
+      <div><div class="detail-label">ผู้แจ้งซ่อม</div><div class="detail-val">${esc(t.reporter_name)} (${esc(t.department)})</div></div>
+      <div><div class="detail-label">เบอร์ติดต่อ</div><div class="detail-val">${esc(t.contact_phone || '-')}</div></div>
+      <div><div class="detail-label">หมวดหมู่ / ความสำคัญ</div><div class="detail-val">${esc(t.issue_category)} • <span class="badge pr-${esc(t.priority)}">${esc(priorityLabel(t.priority))}</span></div></div>
+      <div><div class="detail-label">สถานที่ / ครุภัณฑ์</div><div class="detail-val">${esc(t.location || '-')}${t.asset_id ? ` (${esc(t.asset_id)})` : ''}</div></div>
+      <div><div class="detail-label">ช่างผู้รับผิดชอบ</div><div class="detail-val">${esc(t.assigned_tech_name)}</div></div>
+      <div><div class="detail-label">กำหนดเสร็จตาม SLA (24/7)</div><div class="detail-val">${esc(formatBangkokDateTime(t.sla_due_at))}</div></div>
+    </div>
+    <div style="background:var(--surface-subtle);padding:10px 12px;border-radius:8px;margin-bottom:10px;">
+      <div class="detail-label">รายละเอียดปัญหา</div>
+      <div>${esc(t.description)}</div>
+    </div>
+    ${t.resolution_notes ? `<div style="background:var(--success-soft);padding:10px 12px;border-radius:8px;margin-bottom:10px;"><div class="detail-label">สรุปผลการซ่อม</div><div>${esc(t.resolution_notes)}</div></div>` : ''}
+    ${t.rating ? `<div style="font-size:13px;margin-bottom:10px;">คะแนนประเมิน: <b style="color:#d97706;">${'★'.repeat(Number(t.rating))} (${t.rating}/5)</b> ${esc(t.feedback || '')}</div>` : ''}
+    <div id="beforeGalleryWrap"></div>
+    <div id="afterGalleryWrap"></div>
+    ${actionsHtml}
+    ${adminBox}
+    <hr class="section-divider">
+    <h4 style="margin:0 0 8px;">ข้อความโต้ตอบในใบงาน (Comments)</h4>
+    ${commentsHtml}
+    <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+      <textarea id="newCommentText" style="min-height:60px;" placeholder="พิมพ์ข้อความสอบถามหรือแจ้งอัปเดต..."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        ${(isTech || isAdmin) ? '<label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="newCommentInternal"> บันทึกภายในทีมช่างเท่านั้น</label>' : '<span></span>'}
+        <button class="btn btn-primary btn-sm" id="btnSubmitComment" data-tid="${esc(t.ticket_id)}">ส่งข้อความ</button>
+      </div>
+    </div>
+    <hr class="section-divider">
+    <h4 style="margin:0 0 6px;">ประวัติการดำเนินการ (Audit Log)</h4>
+    ${logsHtml}
+  `;
+
+  const afterInput = $('fAfterImages');
+  if (afterInput) afterInput.addEventListener('change', (e) => handleImageSelection(e.target, 'resolve'));
+}
+
+async function loadPrivateGalleries(ticket) {
+  const renderGal = async (wrapId, title, paths) => {
+    const wrap = $(wrapId);
+    if (!wrap || !paths || paths.length === 0) return;
+    wrap.innerHTML = `<div style="margin-bottom:10px;"><div class="detail-label" style="margin-bottom:4px;">${title} (${paths.length} รูป)</div><div class="thumb-grid" id="${wrapId}_grid"></div></div>`;
+    const grid = $(`${wrapId}_grid`);
+    for (const p of paths) {
+      const box = document.createElement('div');
+      box.className = 'thumb-item';
+      box.innerHTML = '<div style="font-size:10px;padding:8px;color:var(--ink-soft);">กำลังโหลด...</div>';
+      grid.appendChild(box);
+      try {
+        const url = await getSignedImageUrl(p);
+        box.innerHTML = `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(title)}"></a>`;
+      } catch {
+        box.innerHTML = '<div style="font-size:10px;padding:8px;color:var(--danger);">โหลดไม่สำเร็จ</div>';
+      }
+    }
+  };
+  await Promise.all([
+    renderGal('beforeGalleryWrap', 'รูปภาพก่อนซ่อม', ticket.image_paths),
+    renderGal('afterGalleryWrap', 'รูปภาพหลักฐานหลังซ่อม', ticket.completion_paths)
+  ]);
+}
+
+/* ================= DASHBOARD ================= */
+async function loadDashboard() {
+  const s = await runWithLoading(() => getDashboardStats(STATE.bootstrap.cfg));
+  const card = (l, v, sub, color) => `<div class="kpi-card"><div class="kpi-label">${l}</div><div class="kpi-value"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="kpi-sub">${sub}</div></div>`;
+  $('kpiGrid').innerHTML = [
+    card('ใบงานทั้งหมด', s.total, 'รายการสะสม'),
+    card('กำลังเปิดอยู่', s.openCount, 'ใหม่ / กำลังซ่อม / พักงาน'),
+    card('เกินกำหนด SLA', s.overdueCount, 'ต้องเร่งติดตาม', s.overdueCount > 0 ? 'var(--danger)' : ''),
+    card('% SLA Compliance', `${s.slaCompliancePct}%`, 'ปิดงานตามกำหนด'),
+    card('MTTA เฉลี่ย', `${s.avgMttaMinutes} นาที`, 'เวลารับงานเฉลี่ย'),
+    card('MTTR เฉลี่ย', `${s.avgMttrHours} ชม.`, 'เวลาซ่อมเสร็จเฉลี่ย'),
+    card('ความพึงพอใจ (CSAT)', `${s.avgCsat} / 5`, `จาก ${s.ratingCount} รีวิว`)
+  ].join('');
+
+  const cats = Object.keys(s.byCategory || {});
+  $('dashByCategory').innerHTML = cats.length === 0
+    ? '<div style="color:var(--ink-soft);">ยังไม่มีข้อมูล</div>'
+    : cats.map((c) => {
+        const pct = s.total > 0 ? Math.round((s.byCategory[c] / s.total) * 100) : 0;
+        return `<div style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;font-size:13px;"><span>${esc(c)}</span><b>${s.byCategory[c]} (${pct}%)</b></div><div style="height:8px;background:var(--border);border-radius:999px;margin-top:4px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:var(--primary);"></div></div></div>`;
+      }).join('');
+
+  const techs = Object.keys(s.techWorkload || {});
+  $('dashWorkload').innerHTML = `<table class="data-table"><thead><tr><th>ช่างผู้รับผิดชอบ</th><th>งานค้าง</th><th>ปิดงานแล้ว</th></tr></thead><tbody>${
+    techs.map((n) => `<tr><td>${esc(n)}</td><td><b>${s.techWorkload[n].open}</b></td><td>${s.techWorkload[n].closed}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--ink-soft);">ยังไม่มีข้อมูล</td></tr>'
+  }</tbody></table>`;
+}
+
+/* ================= QR CODE STUDIO ================= */
+function initQrStudioView() {
+  renderSingleQrPoster();
+  if ($('qrBatchGrid').children.length === 0) generateAllLocationQrs();
+}
+
+function getSelectedQrOptions() {
+  const location = $('qrLocationInput').value.trim();
+  const catId = $('qrCategorySelect').value || '';
+  const assetId = $('qrAssetInput').value.trim();
+  const headerLabel = $('qrHeaderLabel').value.trim();
+  const catObj = (STATE.bootstrap?.categories || []).find((c) => c.category_id === catId);
+  return {
+    appName: STATE.bootstrap?.appName || 'ระบบแจ้งซ่อม-ทันที',
+    headerLabel: headerLabel || 'สแกน QR Code เพื่อแจ้งซ่อมประจำจุด',
+    location: location || 'กรุณาระบุชื่อสถานที่',
+    categoryName: catObj?.category_name || '',
+    assetId,
+    url: buildLocationQrUrl($('qrBaseUrl').value, location, catId, assetId)
+  };
+}
+
+function renderSingleQrPoster() {
+  const opts = getSelectedQrOptions();
+  if (!opts.url) {
+    $('singleQrUrlText').textContent = 'กรุณากรอก URL หลักของเว็บแอปก่อนสร้าง QR Code';
+    return;
+  }
+  drawQrPosterToCanvas($('singleQrCanvas'), opts);
+  $('singleQrUrlText').textContent = opts.url;
+}
+
+function triggerPngDownload(canvas, filename) {
+  const a = document.createElement('a');
+  a.download = filename;
+  a.href = canvas.toDataURL('image/png');
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function generateAllLocationQrs() {
+  const grid = $('qrBatchGrid');
+  const locations = STATE.bootstrap?.locations || [];
+  const base = $('qrBaseUrl').value.trim();
+  if (!base || locations.length === 0) {
+    grid.innerHTML = '<div style="color:var(--ink-soft);">กรุณากรอก URL หลักและมีรายชื่อสถานที่ใน system_config.LOCATIONS</div>';
+    return;
+  }
+
+  const appName = STATE.bootstrap?.appName || 'ระบบแจ้งซ่อม-ทันที';
+  const headerLabel = $('qrHeaderLabel').value.trim() || 'สแกน QR Code เพื่อแจ้งซ่อมประจำจุด';
+  grid.innerHTML = '';
+
+  locations.forEach((loc, idx) => {
+    const url = buildLocationQrUrl(base, loc, '', '');
+    const card = document.createElement('div');
+    card.className = 'qr-batch-card';
+    const cv = document.createElement('canvas');
+    cv.id = `batchQrCanvas_${idx}`;
+    drawQrPosterToCanvas(cv, { appName, headerLabel, location: loc, url });
+
+    const title = document.createElement('div');
+    title.className = 'qr-batch-title';
+    title.textContent = loc;
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;justify-content:center;';
+    const btnPng = document.createElement('button');
+    btnPng.type = 'button';
+    btnPng.className = 'btn btn-primary btn-sm';
+    btnPng.textContent = 'PNG';
+    btnPng.onclick = () => { triggerPngDownload(cv, `QR_${sanitizeFileName(loc)}.png`); showToast(`ดาวน์โหลดป้าย "${loc}" แล้ว`, 'success'); };
+
+    const btnCopy = document.createElement('button');
+    btnCopy.type = 'button';
+    btnCopy.className = 'btn btn-secondary btn-sm';
+    btnCopy.textContent = 'คัดลอกลิงก์';
+    btnCopy.onclick = () => navigator.clipboard.writeText(url).then(() => showToast('คัดลอกลิงก์แล้ว', 'success'));
+
+    actions.append(btnPng, btnCopy);
+    card.append(cv, title, actions);
+    grid.appendChild(card);
+  });
+}
+
+/* ================= ADMIN CONSOLE ================= */
+async function loadAdminData() {
+  const data = await runWithLoading(() => getAdminAllData());
+  renderAdminUsers(data.users);
+  renderAdminCategories(data.categories);
+  renderAdminConfigs(data.configs);
+  renderAdminErrors(data.errorLogs);
+}
+
+function renderAdminUsers(users) {
+  $('adminUsersPane').innerHTML = `
+    <div style="padding:12px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;margin-bottom:14px;">
+      <div style="font-weight:600;margin-bottom:8px;">เพิ่ม / แก้ไขผู้ใช้งาน</div>
+      <div class="form-grid">
+        <input type="hidden" id="admUserId">
+        <div class="form-group"><label>อีเมล *</label><input type="email" id="admUserEmail" placeholder="user@company.com"></div>
+        <div class="form-group"><label>ชื่อ-นามสกุล *</label><input type="text" id="admUserName"></div>
+        <div class="form-group"><label>สิทธิ์</label><select id="admUserRole"><option value="User">User</option><option value="Technician">Technician</option><option value="Admin">Admin</option></select></div>
+        <div class="form-group"><label>แผนก</label><input type="text" id="admUserDept"></div>
+        <div class="form-group"><label>เบอร์ติดต่อ</label><input type="text" id="admUserPhone"></div>
+        <div class="form-group"><label>สถานะ</label><select id="admUserStatus"><option value="Active">Active</option><option value="Inactive">Inactive</option></select></div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        <button class="btn btn-primary btn-sm" id="btnAdmSaveUser">บันทึกผู้ใช้</button>
+        <button class="btn btn-secondary btn-sm" id="btnAdmClearUser">ล้างฟอร์ม</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>ชื่อ-นามสกุล</th><th>อีเมล</th><th>สิทธิ์</th><th>แผนก</th><th>สถานะ</th><th></th></tr></thead><tbody>
+      ${users.map((u) => `<tr><td>${esc(u.user_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(u.department)}</td><td>${esc(u.status)}</td><td><button class="btn btn-secondary btn-sm" data-edit-user='${esc(JSON.stringify(u))}'>แก้ไข</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+function renderAdminCategories(cats) {
+  $('adminCategoriesPane').innerHTML = `
+    <div style="padding:12px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;margin-bottom:14px;">
+      <div style="font-weight:600;margin-bottom:8px;">เพิ่ม / แก้ไขหมวดหมู่และเกณฑ์ SLA 24/7 (ชม.)</div>
+      <div class="form-grid">
+        <div class="form-group"><label>Category ID *</label><input type="text" id="admCatId" placeholder="CAT-NEW"></div>
+        <div class="form-group"><label>ชื่อหมวดหมู่ *</label><input type="text" id="admCatName"></div>
+        <div class="form-group"><label>SLA Critical</label><input type="number" id="admSlaCrit" value="2"></div>
+        <div class="form-group"><label>SLA High</label><input type="number" id="admSlaHigh" value="4"></div>
+        <div class="form-group"><label>SLA Medium</label><input type="number" id="admSlaMed" value="12"></div>
+        <div class="form-group"><label>SLA Low</label><input type="number" id="admSlaLow" value="24"></div>
+        <div class="form-group"><label>ช่างหลัก (User ID)</label><input type="text" id="admDefTech" placeholder="USR-002"></div>
+        <div class="form-group"><label>ช่างสำรอง (User ID)</label><input type="text" id="admBakTech" placeholder="USR-003"></div>
+      </div>
+      <div style="margin-top:10px;"><button class="btn btn-primary btn-sm" id="btnAdmSaveCat">บันทึกหมวดหมู่</button></div>
+    </div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>หมวดหมู่</th><th>Crit/High/Med/Low</th><th>ช่างหลัก / สำรอง</th><th></th></tr></thead><tbody>
+      ${cats.map((c) => `<tr><td>${esc(c.category_id)}</td><td>${esc(c.category_name)}</td><td>${c.sla_critical_hrs}/${c.sla_high_hrs}/${c.sla_medium_hrs}/${c.sla_low_hrs}</td><td>${esc(c.default_tech_id || '-')} / ${esc(c.backup_tech_id || '-')}</td><td><button class="btn btn-secondary btn-sm" data-edit-cat='${esc(JSON.stringify(c))}'>แก้ไข</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+function renderAdminConfigs(configs) {
+  $('adminConfigPane').innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Config Key</th><th>ค่าตั้งค่า</th><th>คำอธิบาย</th><th></th></tr></thead><tbody>
+    ${configs.map((c, i) => `<tr><td><code>${esc(c.config_key)}</code></td><td><input type="text" id="cfgVal_${i}" value="${esc(c.config_value)}"></td><td style="font-size:12px;color:var(--ink-soft);">${esc(c.description)}</td><td><button class="btn btn-primary btn-sm" data-save-cfg="${esc(c.config_key)}:${i}">บันทึก</button></td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+function renderAdminErrors(logs) {
+  $('adminErrorsPane').innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>เวลา</th><th>Module</th><th>Ticket</th><th>ข้อความผิดพลาด</th><th>สถานะ</th><th></th></tr></thead><tbody>
+    ${logs.map((l) => `<tr><td>${esc(formatBangkokDateTime(l.timestamp))}</td><td>${esc(l.module)}</td><td>${esc(l.ticket_id || '-')}</td><td style="max-width:300px;word-break:break-word;">${esc(l.error_message)}</td><td>${l.resolved ? '<span class="badge sla-MET">แก้ไขแล้ว</span>' : '<span class="badge sla-OVERDUE">ยังไม่แก้ไข</span>'}</td><td>${!l.resolved ? `<button class="btn btn-secondary btn-sm" data-resolve-err="${l.log_id}">ปิดเคส</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--ink-soft);">ไม่พบข้อผิดพลาดในระบบ</td></tr>'}
+  </tbody></table></div>`;
+}
+
+/* ================= EVENT LISTENERS ================= */
+function bindEvents() {
+  // Auth
+  $('btnGoogleLogin').onclick = () => runWithLoading(() => loginWithGoogle()).then(() => { if (IS_DEMO_MODE) initApp(); });
+  $('btnSendOtp').onclick = async () => {
+    const email = $('loginEmail').value.trim();
+    if (!email) return showToast('กรุณากรอกอีเมล', 'error');
+    const res = await runWithLoading(() => requestEmailOtp(email));
+    showToast(res.message, 'success');
+    $('otpTargetEmail').textContent = email;
+    $('otpStep1').classList.add('hidden');
+    $('otpStep2').classList.remove('hidden');
+  };
+  $('btnResetOtp').onclick = () => { $('otpStep2').classList.add('hidden'); $('otpStep1').classList.remove('hidden'); };
+  $('btnVerifyOtp').onclick = async () => {
+    await runWithLoading(() => verifyEmailOtp($('loginEmail').value.trim(), $('loginOtp').value.trim()));
+    showToast('เข้าสู่ระบบสำเร็จ', 'success');
+    initApp();
+  };
+  document.querySelectorAll('[data-demo-role]').forEach((btn) => {
+    btn.onclick = async () => { await loginDemoRole(btn.dataset.demoRole); initApp(); };
+  });
+  $('btnGuestCreate').onclick = () => openGuestCreateView();
+  $('btnOpenLogin').onclick = () => showLoginView();
+  $('btnGuestGoLogin').onclick = () => showLoginView();
+  $('btnGuestNewAnother').onclick = () => {
+    $('guestSuccessBox').classList.add('hidden');
+    $('createTicketForm').classList.remove('hidden');
+    populateCreateFormOptions(STATE.bootstrap || {}, null);
+    setTimeout(() => $('fReporterName').focus(), 100);
+  };
+  $('btnLogout').onclick = async () => { await logout(); STATE.user = null; showLoginView(); };
+
+  // Nav tabs
+  document.querySelectorAll('.nav-tab').forEach((btn) => { btn.onclick = () => switchTab(btn.dataset.tab); });
+  $('btnRefreshTickets').onclick = () => loadTickets();
+  $('btnGoCreate').onclick = () => switchTab('create');
+  $('btnCancelCreate').onclick = () => {
+    if (STATE.user) switchTab('tickets');
+    else showLoginView();
+  };
+  $('btnClearQr').onclick = clearQrPrefill;
+
+  // Filters
+  $('filterSearch').oninput = () => { clearTimeout(STATE.searchTimer); STATE.searchTimer = setTimeout(() => loadTickets(), 250); };
+  $('filterScope').onchange = () => loadTickets();
+  $('filterStatus').onchange = () => loadTickets();
+  $('filterPriority').onchange = () => loadTickets();
+
+  // Create ticket
+  $('fBeforeImages').onchange = (e) => handleImageSelection(e.target, 'create');
+  $('createTicketForm').onsubmit = handleCreateTicket;
+
+  // QR Studio
+  ['qrBaseUrl', 'qrLocationInput', 'qrAssetInput', 'qrHeaderLabel'].forEach((id) => { $(id).oninput = renderSingleQrPoster; });
+  $('qrCategorySelect').onchange = renderSingleQrPoster;
+  $('btnDownloadQrPng').onclick = () => {
+    const opts = getSelectedQrOptions();
+    if (!opts.url) return showToast('กรุณากรอก URL หลักก่อน', 'error');
+    drawQrPosterToCanvas($('singleQrCanvas'), opts);
+    triggerPngDownload($('singleQrCanvas'), `QR_${sanitizeFileName(opts.location)}.png`);
+    showToast('ดาวน์โหลดป้าย QR Code แล้ว', 'success');
+  };
+  $('btnPrintSingleQr').onclick = () => {
+    const opts = getSelectedQrOptions();
+    if (!opts.url) return showToast('กรุณากรอก URL หลักก่อน', 'error');
+    drawQrPosterToCanvas($('singleQrCanvas'), opts);
+    $('qrPrintArea').className = 'print-single';
+    $('qrPrintArea').innerHTML = `<div class="print-poster-item"><img src="${$('singleQrCanvas').toDataURL('image/png')}" alt="QR Poster"></div>`;
+    setTimeout(() => window.print(), 150);
+  };
+  $('btnCopyQrLink').onclick = () => {
+    const opts = getSelectedQrOptions();
+    if (!opts.url) return;
+    navigator.clipboard.writeText(opts.url).then(() => showToast('คัดลอกลิงก์แจ้งซ่อมแล้ว', 'success'));
+  };
+  $('btnAddQrLocation').onclick = async () => {
+    const loc = $('qrLocationInput').value.trim();
+    if (!loc) return showToast('กรุณาระบุชื่อสถานที่', 'error');
+    const list = await runWithLoading(() => addLocationToConfig(loc, STATE.bootstrap.locations));
+    STATE.bootstrap.locations = list;
+    refreshLocationSuggestions(list);
+    generateAllLocationQrs();
+    showToast(`บันทึกสถานที่ "${loc}" แล้ว`, 'success');
+  };
+  $('btnGenBatchQr').onclick = generateAllLocationQrs;
+  $('btnPrintAllQr').onclick = () => {
+    const locations = STATE.bootstrap?.locations || [];
+    if (locations.length === 0) return showToast('ยังไม่มีรายชื่อสถานที่', 'error');
+    if (!$('batchQrCanvas_0')) generateAllLocationQrs();
+    $('qrPrintArea').className = '';
+    $('qrPrintArea').innerHTML = locations.map((loc, idx) => {
+      const cv = $(`batchQrCanvas_${idx}`);
+      return cv ? `<div class="print-poster-item"><img src="${cv.toDataURL('image/png')}" alt="${esc(loc)}"></div>` : '';
+    }).join('');
+    setTimeout(() => window.print(), 180);
+  };
+
+  // Profile modal
+  $('btnOpenProfile').onclick = () => {
+    $('profPhone').value = STATE.user.phone || '';
+    $('profDept').value = STATE.user.department || '';
+    $('profLineId').value = STATE.user.line_user_id || '';
+    $('profTgId').value = STATE.user.telegram_chat_id || '';
+    $('linkCodeBox').classList.add('hidden');
+    $('profileModal').classList.remove('hidden');
+  };
+  $('btnCloseProfileModal').onclick = () => $('profileModal').classList.add('hidden');
+  $('btnSaveProfile').onclick = async () => {
+    STATE.user = await runWithLoading(() => updateMyProfile(STATE.user.user_id, {
+      phone: $('profPhone').value.trim(),
+      department: $('profDept').value.trim(),
+      line_user_id: $('profLineId').value.trim(),
+      telegram_chat_id: $('profTgId').value.trim()
+    }));
+    showToast('บันทึกโปรไฟล์แล้ว', 'success');
+    $('profileModal').classList.add('hidden');
+  };
+  $('btnGenLinkCode').onclick = async () => {
+    const res = await runWithLoading(() => generateLinkCode());
+    $('linkCodeText').textContent = res.code;
+    $('linkCodeBox').classList.remove('hidden');
+    showToast(`สร้างรหัสเชื่อมต่อแล้ว (มีอายุ ${res.expires_minutes} นาที)`, 'success');
+  };
+
+  // Ticket modal close
+  $('btnCloseTicketModal').onclick = () => $('ticketModal').classList.add('hidden');
+  $('ticketModal').onclick = (e) => { if (e.target === $('ticketModal')) $('ticketModal').classList.add('hidden'); };
+  $('profileModal').onclick = (e) => { if (e.target === $('profileModal')) $('profileModal').classList.add('hidden'); };
+
+  // Admin sub-tabs
+  $('btnReloadAdmin').onclick = loadAdminData;
+  document.querySelectorAll('.sub-tab').forEach((btn) => {
+    btn.onclick = () => {
+      const tab = btn.dataset.admtab;
+      ['users', 'categories', 'config', 'errors'].forEach((t) => {
+        $('admin' + t[0].toUpperCase() + t.slice(1) + 'Pane').classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('.sub-tab').forEach((b) => b.classList.toggle('active', b.dataset.admtab === tab));
+    };
+  });
+
+  // Delegated dynamic clicks
+  document.addEventListener('click', async (e) => {
+    const openCard = e.target.closest('[data-open-ticket]');
+    if (openCard) return openTicketDetail(openCard.dataset.openTicket);
+
+    const rmImg = e.target.closest('[data-rm-img]');
+    if (rmImg) {
+      const [target, idx] = rmImg.dataset.rmImg.split(':');
+      (target === 'create' ? STATE.createImages : STATE.resolveImages).splice(Number(idx), 1);
+      return renderThumbnails(target);
+    }
+
+    const star = e.target.closest('[data-star]');
+    if (star) {
+      STATE.ratingValue = Number(star.dataset.star);
+      document.querySelectorAll('#ratingStars .star').forEach((s, i) => s.classList.toggle('on', i < STATE.ratingValue));
+      return;
+    }
+
+    const qSt = e.target.closest('[data-quick-status]');
+    if (qSt) {
+      await runWithLoading(() => updateTicketStatus({ ticket_id: qSt.dataset.tid, new_status: qSt.dataset.quickStatus }, STATE.user));
+      showToast(`อัปเดตสถานะเป็น ${statusLabel(qSt.dataset.quickStatus)} แล้ว`, 'success');
+      openTicketDetail(qSt.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitPending') {
+      const reason = ($('actNotes')?.value || '').trim();
+      if (!reason) return showToast('กรุณาระบุเหตุผลในการพักงาน', 'error');
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Pending', remark: reason }, STATE.user));
+      showToast('พักงาน (หยุดนับ SLA ชั่วคราว) เรียบร้อยแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitResolve') {
+      const notes = ($('actNotes')?.value || '').trim();
+      if (!notes) return showToast('กรุณาระบุรายละเอียดการแก้ไขปัญหา', 'error');
+      if (STATE.resolveImages.length === 0) return showToast('กรุณาแนบรูปหลักฐานหลังซ่อมอย่างน้อย 1 รูป', 'error');
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Resolved', resolution_notes: notes, images: STATE.resolveImages }, STATE.user));
+      STATE.resolveImages = [];
+      showToast('บันทึกการซ่อมเสร็จเรียบร้อยแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitClose') {
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Closed', rating: STATE.ratingValue, feedback: ($('closeFeedback')?.value || '').trim() }, STATE.user));
+      showToast('ยืนยันปิดงานและบันทึกคะแนนประเมินแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitReopen') {
+      const reason = ($('closeFeedback')?.value || '').trim();
+      if (!reason) return showToast('กรุณาระบุเหตุผลที่ต้องการเปิดงานใหม่', 'error');
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Reopened', remark: reason }, STATE.user));
+      showToast('เปิดงานใหม่ (Reopened) และแจ้งทีมช่างแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitCancel') {
+      const reason = prompt('กรุณาระบุเหตุผลในการยกเลิกใบแจ้งซ่อม:');
+      if (!reason?.trim()) return;
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Cancelled', remark: reason.trim() }, STATE.user));
+      showToast('ยกเลิกใบแจ้งซ่อมเรียบร้อยแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitReassign') {
+      await runWithLoading(() => reassignTicket({ ticket_id: e.target.dataset.tid, assigned_tech_id: $('admReassignTech').value, priority: $('admReassignPrio').value }, STATE.user));
+      showToast('บันทึกการมอบหมายแล้ว', 'success');
+      openTicketDetail(e.target.dataset.tid);
+      return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnSubmitComment') {
+      const msg = ($('newCommentText')?.value || '').trim();
+      if (!msg) return showToast('กรุณากรอกข้อความ', 'error');
+      await runWithLoading(() => addComment(e.target.dataset.tid, msg, !!$('newCommentInternal')?.checked, STATE.user));
+      showToast('ส่งข้อความเรียบร้อยแล้ว', 'success');
+      return openTicketDetail(e.target.dataset.tid);
+    }
+
+    // Admin actions
+    if (e.target.id === 'btnAdmSaveUser') {
+      await runWithLoading(() => adminSaveUser({
+        user_id: $('admUserId').value || undefined,
+        email: $('admUserEmail').value.trim().toLowerCase(),
+        full_name: $('admUserName').value.trim(),
+        role: $('admUserRole').value,
+        department: $('admUserDept').value.trim(),
+        phone: $('admUserPhone').value.trim(),
+        status: $('admUserStatus').value
+      }));
+      showToast('บันทึกข้อมูลผู้ใช้แล้ว', 'success');
+      return loadAdminData();
+    }
+    if (e.target.id === 'btnAdmClearUser') {
+      ['admUserId', 'admUserEmail', 'admUserName', 'admUserDept', 'admUserPhone'].forEach((id) => { $(id).value = ''; });
+      return;
+    }
+    const editUserBtn = e.target.closest('[data-edit-user]');
+    if (editUserBtn) {
+      const u = JSON.parse(editUserBtn.dataset.editUser);
+      $('admUserId').value = u.user_id || '';
+      $('admUserEmail').value = u.email || '';
+      $('admUserName').value = u.full_name || '';
+      $('admUserRole').value = u.role || 'User';
+      $('admUserDept').value = u.department || '';
+      $('admUserPhone').value = u.phone || '';
+      $('admUserStatus').value = u.status || 'Active';
+      return;
+    }
+    if (e.target.id === 'btnAdmSaveCat') {
+      await runWithLoading(() => adminSaveCategory({
+        category_id: $('admCatId').value,
+        category_name: $('admCatName').value,
+        sla_critical_hrs: $('admSlaCrit').value,
+        sla_high_hrs: $('admSlaHigh').value,
+        sla_medium_hrs: $('admSlaMed').value,
+        sla_low_hrs: $('admSlaLow').value,
+        default_tech_id: $('admDefTech').value,
+        backup_tech_id: $('admBakTech').value
+      }));
+      showToast('บันทึกหมวดหมู่แล้ว', 'success');
+      return loadAdminData();
+    }
+    const editCatBtn = e.target.closest('[data-edit-cat]');
+    if (editCatBtn) {
+      const c = JSON.parse(editCatBtn.dataset.editCat);
+      $('admCatId').value = c.category_id;
+      $('admCatName').value = c.category_name;
+      $('admSlaCrit').value = c.sla_critical_hrs;
+      $('admSlaHigh').value = c.sla_high_hrs;
+      $('admSlaMed').value = c.sla_medium_hrs;
+      $('admSlaLow').value = c.sla_low_hrs;
+      $('admDefTech').value = c.default_tech_id || '';
+      $('admBakTech').value = c.backup_tech_id || '';
+      return;
+    }
+    const saveCfgBtn = e.target.closest('[data-save-cfg]');
+    if (saveCfgBtn) {
+      const [key, idx] = saveCfgBtn.dataset.saveCfg.split(':');
+      await runWithLoading(() => adminSaveConfig(key, $(`cfgVal_${idx}`).value));
+      showToast(`บันทึกค่า ${key} แล้ว`, 'success');
+      return;
+    }
+    const resErrBtn = e.target.closest('[data-resolve-err]');
+    if (resErrBtn) {
+      await runWithLoading(() => adminResolveError(Number(resErrBtn.dataset.resolveErr)));
+      showToast('ปิดเคส Error Log แล้ว', 'success');
+      return loadAdminData();
+    }
+  });
+
+  if (supabase) {
+    supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN') initApp();
+    });
+  }
+}
+
+bindEvents();
+initApp();

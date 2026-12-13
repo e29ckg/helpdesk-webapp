@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1e3a8a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>ระบบแจ้งซ่อม-ทันที | Helpdesk Web App</title>
+  <meta name="description" content="เว็บแอปแจ้งซ่อม-ทันที รองรับสแกน QR ประจำจุด, SLA 24/7, อัปเดตสถานะ Realtime และแจ้งเตือนผ่าน Telegram/LINE/Email">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="loadingBar" class="loading-bar hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login-card">
+      <div class="brand" style="margin-bottom:18px;">
+        <div class="brand-mark">HD</div>
+        <div>
+          <h1 class="brand-title" id="loginAppName">ระบบแจ้งซ่อม-ทันที</h1>
+          <div class="brand-sub">เข้าสู่ระบบผ่าน Supabase Auth (Google / Email OTP)</div>
+        </div>
+      </div>
+
+      <div id="demoNotice" class="demo-notice hidden">
+        <b>โหมดทดลองใช้งาน (Demo Mode):</b> ยังไม่ได้ตั้งค่า <code>VITE_SUPABASE_URL</code> ใน Environment — คุณสามารถกดเข้าสู่ระบบเพื่อทดลองใช้งานหน้าจอทั้งหมดและสร้าง QR Code ได้ทันที
+      </div>
+
+      <div class="guest-cta-box">
+        <div class="guest-cta-title">ต้องการแจ้งซ่อมด่วน?</div>
+        <div class="guest-cta-sub">บุคคลทั่วไปสามารถแจ้งซ่อมได้ทันทีโดยไม่ต้องเข้าสู่ระบบ</div>
+        <button id="btnGuestCreate" type="button" class="btn btn-primary" style="width:100%;">
+          + แจ้งซ่อมใหม่ (ไม่ต้องเข้าสู่ระบบ)
+        </button>
+      </div>
+
+      <div class="divider-text"><span>หรือเข้าสู่ระบบสำหรับเจ้าหน้าที่ / สมาชิก</span></div>
+
+      <div id="authActions">
+        <button id="btnGoogleLogin" class="btn btn-secondary" style="width:100%;margin-bottom:12px;">
+          เข้าสู่ระบบด้วยบัญชี Google (SSO)
+        </button>
+        <div class="divider-text"><span>หรือเข้าด้วย Email OTP / Magic Link</span></div>
+
+        <div id="otpStep1">
+          <div class="form-group" style="margin-bottom:12px;">
+            <label for="loginEmail">อีเมลผู้ใช้งาน <span class="req">*</span></label>
+            <input type="email" id="loginEmail" placeholder="name@company.com" autocomplete="email">
+          </div>
+          <button id="btnSendOtp" class="btn btn-primary" style="width:100%;">ส่งรหัส OTP / ลิงก์เข้าสู่ระบบทางอีเมล</button>
+        </div>
+
+        <div id="otpStep2" class="hidden">
+          <p style="font-size:13px;color:var(--ink-muted);margin-top:0;">
+            กรอกรหัส OTP 6 หลักที่ส่งไปยัง <b id="otpTargetEmail"></b> (หรือคลิกลิงก์ในอีเมล)
+          </p>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label for="loginOtp">รหัส OTP 6 หลัก</label>
+            <input type="text" id="loginOtp" maxlength="6" inputmode="numeric" placeholder="000000" style="letter-spacing:4px;font-weight:600;text-align:center;">
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="btnResetOtp" class="btn btn-secondary">เปลี่ยนอีเมล</button>
+            <button id="btnVerifyOtp" class="btn btn-primary" style="flex:1;">ยืนยันเข้าสู่ระบบ</button>
+          </div>
+        </div>
+
+        <div id="demoRoleBar" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+          <div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">ทดลองเข้าสู่ระบบทันที (Demo):</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" data-demo-role="Admin">เข้าเป็น Admin</button>
+            <button class="btn btn-secondary btn-sm" data-demo-role="Technician">เข้าเป็น Technician</button>
+            <button class="btn btn-secondary btn-sm" data-demo-role="User">เข้าเป็น User</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP VIEW -->
+  <div id="appView" class="hidden">
+    <div id="demoBannerTop" class="demo-top-bar hidden">
+      โหมดทดลองใช้งาน (ข้อมูลจำลองในเครื่อง) — ตั้งค่า <code>VITE_SUPABASE_URL</code> และ <code>VITE_SUPABASE_ANON_KEY</code> เพื่อเชื่อมต่อฐานข้อมูล Supabase จริง
+    </div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark">HD</div>
+          <div>
+            <h1 class="brand-title" id="appTitle">ระบบแจ้งซ่อม-ทันที</h1>
+            <div class="brand-sub">PWA Web App • SLA 24/7 • <span id="realtimeBadge">Realtime</span></div>
+          </div>
+        </div>
+        <div class="user-chip">
+          <span id="navUserName" style="font-size:13px;font-weight:500;"></span>
+          <span id="navUserRole" class="role-tag"></span>
+          <button id="btnOpenProfile" class="btn btn-secondary btn-sm">โปรไฟล์/LINE</button>
+          <button id="btnLogout" class="btn btn-secondary btn-sm">ออก</button>
+          <button id="btnOpenLogin" class="btn btn-primary btn-sm hidden">เข้าสู่ระบบ</button>
+        </div>
+      </div>
+      <nav class="nav-bar" id="mainNavBar">
+        <div class="nav-inner">
+          <button class="nav-tab active" id="tabTickets" data-tab="tickets">รายการใบแจ้งซ่อม</button>
+          <button class="nav-tab" id="tabCreate" data-tab="create">+ แจ้งซ่อมใหม่</button>
+          <button class="nav-tab hidden" id="tabDashboard" data-tab="dashboard">แดชบอร์ด KPI</button>
+          <button class="nav-tab hidden" id="tabQrCode" data-tab="qrcode">QR แจ้งซ่อมตามสถานที่</button>
+          <button class="nav-tab hidden" id="tabAdmin" data-tab="admin">จัดการระบบ (Admin)</button>
+        </div>
+      </nav>
+    </header>
+
+    <main class="container">
+      <!-- TAB: TICKETS LIST -->
+      <section id="sec-tickets">
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">รายการใบแจ้งซ่อม</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btnRefreshTickets" class="btn btn-secondary btn-sm">รีเฟรช</button>
+              <button id="btnGoCreate" class="btn btn-primary btn-sm">+ แจ้งซ่อมใหม่</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <input type="text" id="filterSearch" class="search-box" placeholder="ค้นหา Ticket ID, อาการ, สถานที่, ครุภัณฑ์...">
+            <select id="filterScope" class="hidden">
+              <option value="all">ใบงานทั้งหมด</option>
+              <option value="mine">เฉพาะงานของฉัน</option>
+            </select>
+            <select id="filterStatus">
+              <option value="ALL">ทุกสถานะ</option>
+              <option value="New">ใหม่</option>
+              <option value="In Progress">กำลังซ่อม</option>
+              <option value="Pending">พักงาน</option>
+              <option value="Resolved">รอตรวจรับ</option>
+              <option value="Reopened">เปิดใหม่</option>
+              <option value="Closed">ปิดงานแล้ว</option>
+              <option value="Cancelled">ยกเลิก</option>
+            </select>
+            <select id="filterPriority">
+              <option value="ALL">ทุกระดับความสำคัญ</option>
+              <option value="Critical">ฉุกเฉิน</option>
+              <option value="High">เร่งด่วน</option>
+              <option value="Medium">ปกติ</option>
+              <option value="Low">ไม่เร่งด่วน</option>
+            </select>
+          </div>
+          <div id="ticketList" class="ticket-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: CREATE TICKET -->
+      <section id="sec-create" class="hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">แบบฟอร์มแจ้งซ่อมใหม่</h2>
+            <span style="font-size:12px;color:var(--ink-soft);">ระบบจะมอบหมายช่างและคำนวณ SLA 24/7 อัตโนมัติ</span>
+          </div>
+          <div id="qrScanBanner" class="qr-banner hidden">
+            <span id="qrScanBannerText"></span>
+            <button type="button" id="btnClearQr" class="btn btn-secondary btn-sm">ล้างค่าจาก QR</button>
+          </div>
+          <div id="guestSuccessBox" class="guest-success-box hidden">
+            <div class="guest-success-icon">✓</div>
+            <h3 style="margin:0 0 6px;color:var(--success);">ส่งใบแจ้งซ่อมเรียบร้อยแล้ว</h3>
+            <div style="font-size:13px;color:var(--ink-muted);margin-bottom:10px;">
+              กรุณาบันทึกเลขที่ใบแจ้งซ่อมไว้สำหรับติดตามสถานะกับเจ้าหน้าที่
+            </div>
+            <div id="guestSuccessTicketId" class="guest-success-id"></div>
+            <div id="guestSuccessMeta" class="guest-success-meta"></div>
+            <div style="margin-top:16px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" id="btnGuestNewAnother" class="btn btn-primary">+ แจ้งซ่อมรายการใหม่</button>
+              <button type="button" id="btnGuestGoLogin" class="btn btn-secondary">เข้าสู่ระบบ</button>
+            </div>
+          </div>
+          <form id="createTicketForm">
+            <div class="form-grid">
+              <div class="form-group full hidden" id="guestReporterGroup">
+                <label for="fReporterName">ชื่อ-นามสกุลผู้แจ้ง <span class="req">*</span></label>
+                <input type="text" id="fReporterName" placeholder="เช่น คุณสมชาย ใจดี">
+              </div>
+              <div class="form-group">
+                <label for="fCategory">หมวดหมู่งานซ่อม <span class="req">*</span></label>
+                <select id="fCategory" required></select>
+              </div>
+              <div class="form-group">
+                <label for="fPriority">ระดับความสำคัญ <span class="req">*</span></label>
+                <select id="fPriority" required>
+                  <option value="Medium">ปกติ</option>
+                  <option value="Low">ไม่เร่งด่วน</option>
+                  <option value="High">เร่งด่วน</option>
+                  <option value="Critical">ฉุกเฉิน / ระบบหยุดชะงัก</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="fDepartment">แผนกที่แจ้งซ่อม <span class="req">*</span></label>
+                <select id="fDepartment" required></select>
+              </div>
+              <div class="form-group">
+                <label for="fContactPhone">เบอร์ติดต่อกลับ <span class="req">*</span></label>
+                <input type="tel" id="fContactPhone" required placeholder="เช่น 1204 หรือ 08x-xxx-xxxx">
+              </div>
+              <div class="form-group">
+                <label for="fLocation">สถานที่ตั้ง (อาคาร / ชั้น / ห้อง) <span class="req">*</span></label>
+                <input type="text" id="fLocation" list="locationSuggestions" required placeholder="เช่น อาคาร A ชั้น 3 ห้องการเงิน">
+                <datalist id="locationSuggestions"></datalist>
+              </div>
+              <div class="form-group">
+                <label for="fAssetId">รหัสครุภัณฑ์ / Serial Number (ถ้ามี)</label>
+                <input type="text" id="fAssetId" placeholder="เช่น PC-FIN-014">
+              </div>
+              <div class="form-group full">
+                <label for="fDescription">รายละเอียดปัญหา / อาการที่พบ <span class="req">*</span></label>
+                <textarea id="fDescription" required placeholder="อธิบายอาการเสีย รหัส error หรือช่วงเวลาที่เริ่มพบปัญหา..."></textarea>
+              </div>
+              <div class="form-group full">
+                <label>รูปภาพประกอบก่อนซ่อม (สูงสุด 5 รูป — ย่อขนาดอัตโนมัติ เก็บใน Private Storage + Signed URLs ปลอดภัย PDPA)</label>
+                <div class="upload-zone">
+                  <input type="file" id="fBeforeImages" accept="image/jpeg,image/png,image/webp" multiple>
+                  <div style="font-size:12px;color:var(--ink-soft);margin-top:6px;">
+                    รองรับ JPG, PNG, WebP (โปรดหลีกเลี่ยงการถ่ายติดรหัสผ่านหรือข้อมูลส่วนบุคคล)
+                  </div>
+                  <div id="createThumbGrid" class="thumb-grid"></div>
+                </div>
+              </div>
+            </div>
+            <div class="form-actions-end">
+              <button type="button" id="btnCancelCreate" class="btn btn-secondary">ยกเลิก</button>
+              <button type="submit" id="btnSubmitTicket" class="btn btn-primary">ส่งใบแจ้งซ่อม</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB: DASHBOARD KPI -->
+      <section id="sec-dashboard" class="hidden">
+        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="form-grid">
+          <div class="panel">
+            <h3 class="panel-title" style="margin-bottom:12px;">ปริมาณงานแยกตามหมวดหมู่</h3>
+            <div id="dashByCategory"></div>
+          </div>
+          <div class="panel">
+            <h3 class="panel-title" style="margin-bottom:12px;">ภาระงานช่างแต่ละคน (Technician Workload)</h3>
+            <div class="table-wrap" id="dashWorkload"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: QR CODE GENERATOR BY LOCATION -->
+      <section id="sec-qrcode" class="hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">สร้างป้าย QR Code แจ้งซ่อมตามสถานที่ / จุดบริการ</h2>
+              <div style="font-size:12px;color:var(--ink-soft);">URL สั้น สแกนติดไว — เมื่อสแกนจะเปิดฟอร์มแจ้งซ่อมพร้อมกรอกสถานที่ให้อัตโนมัติ</div>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:14px;">
+            <label for="qrBaseUrl">URL หลักของเว็บแอป (เช่น <code>https://your-helpdesk.pages.dev</code>)</label>
+            <input type="text" id="qrBaseUrl" placeholder="https://your-helpdesk.pages.dev">
+          </div>
+
+          <div class="qr-studio-grid">
+            <div>
+              <div class="form-grid">
+                <div class="form-group full">
+                  <label for="qrLocationInput">สถานที่ / จุดติดตั้งป้าย QR <span class="req">*</span></label>
+                  <div class="input-action-row">
+                    <input type="text" id="qrLocationInput" list="locationSuggestions" placeholder="เลือกหรือพิมพ์สถานที่ เช่น อาคาร A ชั้น 3 ห้องประชุม">
+                    <button type="button" id="btnAddQrLocation" class="btn btn-secondary btn-sm">+ บันทึกสถานที่</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="qrCategorySelect">หมวดหมู่เริ่มต้น (ไม่บังคับ)</label>
+                  <select id="qrCategorySelect"></select>
+                </div>
+                <div class="form-group">
+                  <label for="qrAssetInput">รหัสครุภัณฑ์ / เครื่อง (ไม่บังคับ)</label>
+                  <input type="text" id="qrAssetInput" placeholder="เช่น AC-A3-01 หรือ PRN-FL2">
+                </div>
+                <div class="form-group full">
+                  <label for="qrHeaderLabel">ข้อความหัวป้าย</label>
+                  <input type="text" id="qrHeaderLabel" value="สแกน QR Code เพื่อแจ้งซ่อมประจำจุด">
+                </div>
+              </div>
+              <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;">
+                <button type="button" id="btnDownloadQrPng" class="btn btn-primary">ดาวน์โหลดป้าย PNG</button>
+                <button type="button" id="btnPrintSingleQr" class="btn btn-secondary">พิมพ์ป้ายนี้ (Print)</button>
+                <button type="button" id="btnCopyQrLink" class="btn btn-secondary">คัดลอกลิงก์แจ้งซ่อม</button>
+              </div>
+            </div>
+
+            <div class="qr-preview-box">
+              <div style="font-size:12px;font-weight:600;color:var(--ink-muted);margin-bottom:8px;">ตัวอย่างป้ายพร้อมพิมพ์ (800×1040 px)</div>
+              <canvas id="singleQrCanvas"></canvas>
+              <div id="singleQrUrlText" class="qr-url-preview"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">สร้างป้าย QR Code ครบทุกสถานที่พร้อมพิมพ์ (Batch A4 2×2)</h3>
+              <div style="font-size:12px;color:var(--ink-soft);">ดึงรายชื่อสถานที่ทั้งหมดจาก <code>system_config.LOCATIONS</code> อัตโนมัติ</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" id="btnGenBatchQr" class="btn btn-secondary btn-sm">สร้างป้ายทุกสถานที่</button>
+              <button type="button" id="btnPrintAllQr" class="btn btn-primary btn-sm">พิมพ์ทั้งหมด (A4 2×2)</button>
+            </div>
+          </div>
+          <div id="qrBatchGrid" class="qr-batch-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB: ADMIN MANAGEMENT -->
+      <section id="sec-admin" class="hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">จัดการข้อมูลระบบ (Admin Console)</h2>
+            <button id="btnReloadAdmin" class="btn btn-secondary btn-sm">โหลดข้อมูลล่าสุด</button>
+          </div>
+          <div class="sub-tabs">
+            <button class="sub-tab active" data-admtab="users">ผู้ใช้งาน (Users)</button>
+            <button class="sub-tab" data-admtab="categories">หมวดหมู่ &amp; SLA Matrix</button>
+            <button class="sub-tab" data-admtab="config">ตั้งค่าระบบ (Config)</button>
+            <button class="sub-tab" data-admtab="errors">บันทึกข้อผิดพลาด (Error Logs)</button>
+          </div>
+          <div id="adminUsersPane"></div>
+          <div id="adminCategoriesPane" class="hidden"></div>
+          <div id="adminConfigPane" class="hidden"></div>
+          <div id="adminErrorsPane" class="hidden"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PRINT-ONLY QR POSTERS AREA -->
+  <div id="qrPrintArea"></div>
+
+  <!-- TICKET DETAIL MODAL -->
+  <div id="ticketModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-head-info">
+          <span id="mdTicketId" class="ticket-id" style="font-size:16px;"></span>
+          <span id="mdStatusBadge" class="badge"></span>
+          <span id="mdSlaBadge" class="badge"></span>
+        </div>
+        <button id="btnCloseTicketModal" class="btn btn-secondary btn-sm">ปิด</button>
+      </div>
+      <div class="modal-body" id="ticketModalBody"></div>
+    </div>
+  </div>
+
+  <!-- PROFILE & ACCOUNT LINKING MODAL -->
+  <div id="profileModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:540px;">
+      <div class="modal-head">
+        <h3 class="panel-title">โปรไฟล์และเชื่อมต่อแจ้งเตือน LINE / Telegram</h3>
+        <button id="btnCloseProfileModal" class="btn btn-secondary btn-sm">ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label for="profPhone">เบอร์ติดต่อ</label>
+            <input type="tel" id="profPhone">
+          </div>
+          <div class="form-group">
+            <label for="profDept">แผนก</label>
+            <input type="text" id="profDept">
+          </div>
+          <div class="form-group">
+            <label for="profLineId">LINE User ID</label>
+            <input type="text" id="profLineId" placeholder="ยังไม่ได้เชื่อมต่อ">
+          </div>
+          <div class="form-group">
+            <label for="profTgId">Telegram Chat ID</label>
+            <input type="text" id="profTgId" placeholder="ยังไม่ได้เชื่อมต่อ">
+          </div>
+        </div>
+        <button id="btnSaveProfile" class="btn btn-primary btn-sm">บันทึกโปรไฟล์</button>
+        <hr class="section-divider">
+        <h4 style="margin:0 0 6px;">ผูกบัญชีอัตโนมัติด้วยรหัสเชื่อมต่อ (LINK Code)</h4>
+        <p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 10px;">
+          กดสร้างรหัส 15 นาที แล้วส่งข้อความรหัสนี้เข้าแชท <b>LINE Official Account</b> หรือ <b>Telegram Bot</b> ของระบบเพื่อรับแจ้งเตือนอัตโนมัติ
+        </p>
+        <button id="btnGenLinkCode" class="btn btn-secondary btn-sm">สร้างรหัสเชื่อมต่อใหม่</button>
+        <div id="linkCodeBox" class="hidden" style="margin-top:10px;padding:12px;background:var(--primary-soft);border-radius:8px;text-align:center;">
+          <div style="font-size:12px;color:var(--ink-muted);">คัดลอกรหัสนี้ส่งในแชท LINE OA หรือ Telegram Bot</div>
+          <div id="linkCodeText" style="font-size:22px;font-weight:700;letter-spacing:3px;color:var(--primary);margin:4px 0;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

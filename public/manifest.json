@@ -1,0 +1,18 @@
+{
+  "name": "ระบบแจ้งซ่อม-ทันที (Helpdesk)",
+  "short_name": "แจ้งซ่อม-ทันที",
+  "description": "เว็บแอปแจ้งซ่อม-ทันที รองรับสแกน QR ประจำจุด, SLA 24/7 และแจ้งเตือนอัตโนมัติ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1e3a8a",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
