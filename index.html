@@ -17,7 +17,17 @@
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
-  <div id="loadingBar" class="loading-bar hidden"></div>
+  <div id="loadingBar" class="loading-bar"></div>
+  <div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite" aria-busy="true">
+    <div class="loading-card">
+      <div class="loading-spinner-wrap">
+        <div class="loading-ring"></div>
+        <img src="/logo-mark.png" alt="กำลังโหลด" class="loading-logo">
+      </div>
+      <div id="loadingMessage" class="loading-text">กำลังเชื่อมต่อระบบ...</div>
+      <div class="loading-sub">กรุณารอสักครู่</div>
+    </div>
+  </div>
   <div id="toast" class="toast hidden"></div>
 
   <!-- LOGIN VIEW -->

@@ -44,14 +44,41 @@ const STATE = {
   searchTimer: null,
   isInitializing: false,
   pendingReinit: false,
+  loadingBarCount: 0,
+  loadingOverlayCount: 0,
+  loadingMsgStack: [],
   adminData: { users: [], categories: [], configs: [], errorLogs: [] }
 };
 
 /* ================= HELPERS ================= */
 const $ = (id) => document.getElementById(id);
 
-function setLoading(on) {
-  $('loadingBar').classList.toggle('hidden', !on);
+function syncLoadingUi() {
+  const showBar = STATE.loadingBarCount > 0;
+  const showOverlay = STATE.loadingOverlayCount > 0;
+  $('loadingBar').classList.toggle('hidden', !showBar);
+  $('loadingOverlay').classList.toggle('hidden', !showOverlay);
+  if (showOverlay && STATE.loadingMsgStack.length > 0) {
+    $('loadingMessage').textContent = STATE.loadingMsgStack[STATE.loadingMsgStack.length - 1];
+  }
+}
+
+function pushLoading(message = 'กำลังโหลดข้อมูล...', overlay = true) {
+  STATE.loadingBarCount += 1;
+  if (overlay) {
+    STATE.loadingOverlayCount += 1;
+    STATE.loadingMsgStack.push(message);
+  }
+  syncLoadingUi();
+}
+
+function popLoading(overlay = true) {
+  STATE.loadingBarCount = Math.max(0, STATE.loadingBarCount - 1);
+  if (overlay) {
+    STATE.loadingOverlayCount = Math.max(0, STATE.loadingOverlayCount - 1);
+    STATE.loadingMsgStack.pop();
+  }
+  syncLoadingUi();
 }
 
 function showToast(msg, type = '') {
@@ -104,15 +131,16 @@ function sanitizeFileName(str) {
   return String(str || 'location').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60);
 }
 
-async function runWithLoading(fn) {
-  setLoading(true);
+async function runWithLoading(fn, message = 'กำลังโหลดข้อมูล...', opts = {}) {
+  const overlay = opts.overlay !== false;
+  pushLoading(message, overlay);
   try {
     return await fn();
   } catch (err) {
     showToast(err?.message || String(err), 'error');
     throw err;
   } finally {
-    setLoading(false);
+    popLoading(overlay);
   }
 }
 
@@ -183,7 +211,7 @@ async function handleLineOAuthCallbackIfPresent() {
   if (!code || !state) return;
 
   try {
-    await runWithLoading(() => completeLineLoginCallback(code, state));
+    await runWithLoading(() => completeLineLoginCallback(code, state), 'กำลังเข้าสู่ระบบด้วย LINE...');
     showToast('เข้าสู่ระบบด้วย LINE สำเร็จ', 'success');
   } catch {
     // Error toast is already displayed by runWithLoading
@@ -207,7 +235,7 @@ async function initApp() {
   }
 
   try {
-    const data = await runWithLoading(() => getBootstrap());
+    const data = await runWithLoading(() => getBootstrap(), 'กำลังเชื่อมต่อระบบ...');
     STATE.bootstrap = data;
     $('loginAppName').textContent = data.appName;
     $('appTitle').textContent = data.appName;
@@ -260,6 +288,7 @@ async function initApp() {
     showLoginView();
   } finally {
     STATE.isInitializing = false;
+    syncLoadingUi();
     if (STATE.pendingReinit) {
       STATE.pendingReinit = false;
       setTimeout(() => initApp(), 0);
@@ -402,7 +431,7 @@ function switchTab(tab) {
 }
 
 /* ================= TICKETS LIST & CREATE ================= */
-async function loadTickets(silent = false) {
+async function loadTickets(silent = false, light = false) {
   const filters = {
     search: $('filterSearch').value.trim(),
     scope: $('filterScope').value,
@@ -410,7 +439,9 @@ async function loadTickets(silent = false) {
     priority: $('filterPriority').value
   };
   const fn = () => listTickets(filters, STATE.user, STATE.bootstrap.cfg);
-  STATE.tickets = silent ? await fn() : await runWithLoading(fn);
+  STATE.tickets = silent
+    ? await fn()
+    : await runWithLoading(fn, 'กำลังโหลดรายการใบแจ้งซ่อม...', { overlay: !light });
   renderTicketList();
 }
 
@@ -472,7 +503,7 @@ async function handleImageSelection(inputEl, target) {
       list.push(compressed);
     }
     renderThumbnails(target);
-  });
+  }, 'กำลังย่อขนาดรูปภาพ...');
   inputEl.value = '';
 }
 
@@ -508,7 +539,7 @@ async function handleCreateTicket(ev) {
     description: $('fDescription').value.trim(),
     images: STATE.createImages
   };
-  const created = await runWithLoading(() => createTicket(payload, STATE.user));
+  const created = await runWithLoading(() => createTicket(payload, STATE.user), 'กำลังส่งใบแจ้งซ่อม...');
   showToast(`สร้างใบแจ้งซ่อม ${created.ticket_id} เรียบร้อยแล้ว`, 'success');
   $('createTicketForm').reset();
   clearQrPrefill();
@@ -536,7 +567,7 @@ async function handleCreateTicket(ev) {
 async function openTicketDetail(ticketId) {
   STATE.resolveImages = [];
   STATE.ratingValue = 5;
-  const detail = await runWithLoading(() => getTicketDetail(ticketId, STATE.user, STATE.bootstrap.cfg));
+  const detail = await runWithLoading(() => getTicketDetail(ticketId, STATE.user, STATE.bootstrap.cfg), 'กำลังโหลดรายละเอียดใบงาน...');
   renderTicketModal(detail);
   $('ticketModal').classList.remove('hidden');
   loadPrivateGalleries(detail.ticket);
@@ -689,7 +720,7 @@ async function loadPrivateGalleries(ticket) {
 
 /* ================= DASHBOARD ================= */
 async function loadDashboard() {
-  const s = await runWithLoading(() => getDashboardStats(STATE.bootstrap.cfg));
+  const s = await runWithLoading(() => getDashboardStats(STATE.bootstrap.cfg), 'กำลังโหลดแดชบอร์ด KPI...');
   const card = (l, v, sub, color) => `<div class="kpi-card"><div class="kpi-label">${l}</div><div class="kpi-value"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="kpi-sub">${sub}</div></div>`;
   $('kpiGrid').innerHTML = [
     card('ใบงานทั้งหมด', s.total, 'รายการสะสม'),
@@ -803,7 +834,7 @@ function generateAllLocationQrs() {
 
 /* ================= ADMIN CONSOLE ================= */
 async function loadAdminData() {
-  const data = await runWithLoading(() => getAdminAllData());
+  const data = await runWithLoading(() => getAdminAllData(), 'กำลังโหลดข้อมูลผู้ดูแลระบบ...');
   STATE.adminData = data;
   renderAdminUsers(data.users);
   renderAdminCategories(data.categories);
@@ -907,35 +938,43 @@ function bindEvents() {
   $('btnGoogleLogin').onclick = async () => {
     const btn = $('btnGoogleLogin');
     btn.disabled = true;
+    pushLoading('กำลังเปลี่ยนหน้าไปเข้าสู่ระบบด้วย Google...', true);
     try {
       cleanAuthUrl();
-      await runWithLoading(() => loginWithGoogle());
+      await loginWithGoogle();
       if (IS_DEMO_MODE) {
+        popLoading(true);
         btn.disabled = false;
         initApp();
       }
-    } catch {
+    } catch (err) {
+      popLoading(true);
       btn.disabled = false;
+      showToast(err?.message || String(err), 'error');
     }
   };
   $('btnLineLogin').onclick = async () => {
     const btn = $('btnLineLogin');
     btn.disabled = true;
+    pushLoading('กำลังเปลี่ยนหน้าไปเข้าสู่ระบบด้วย LINE...', true);
     try {
       cleanAuthUrl();
-      await runWithLoading(() => loginWithLine());
+      await loginWithLine();
       if (IS_DEMO_MODE) {
+        popLoading(true);
         btn.disabled = false;
         initApp();
       }
-    } catch {
+    } catch (err) {
+      popLoading(true);
       btn.disabled = false;
+      showToast(err?.message || String(err), 'error');
     }
   };
   $('btnSendOtp').onclick = async () => {
     const email = $('loginEmail').value.trim();
     if (!email) return showToast('กรุณากรอกอีเมล', 'error');
-    const res = await runWithLoading(() => requestEmailOtp(email));
+    const res = await runWithLoading(() => requestEmailOtp(email), 'กำลังส่งรหัส OTP ทางอีเมล...');
     showToast(res.message, 'success');
     $('otpTargetEmail').textContent = email;
     $('otpStep1').classList.add('hidden');
@@ -943,7 +982,7 @@ function bindEvents() {
   };
   $('btnResetOtp').onclick = () => { $('otpStep2').classList.add('hidden'); $('otpStep1').classList.remove('hidden'); };
   $('btnVerifyOtp').onclick = async () => {
-    await runWithLoading(() => verifyEmailOtp($('loginEmail').value.trim(), $('loginOtp').value.trim()));
+    await runWithLoading(() => verifyEmailOtp($('loginEmail').value.trim(), $('loginOtp').value.trim()), 'กำลังตรวจสอบรหัส OTP...');
     showToast('เข้าสู่ระบบสำเร็จ', 'success');
     initApp();
   };
@@ -974,7 +1013,7 @@ function bindEvents() {
       $('btnLineLogin').disabled = false;
       cleanAuthUrl();
       showLoginView();
-    }).catch(() => {
+    }, 'กำลังออกจากระบบ...').catch(() => {
       STATE.user = null;
       $('btnGoogleLogin').disabled = false;
       $('btnLineLogin').disabled = false;
@@ -993,11 +1032,11 @@ function bindEvents() {
   };
   $('btnClearQr').onclick = clearQrPrefill;
 
-  // Filters
-  $('filterSearch').oninput = () => { clearTimeout(STATE.searchTimer); STATE.searchTimer = setTimeout(() => loadTickets(), 250); };
-  $('filterScope').onchange = () => loadTickets();
-  $('filterStatus').onchange = () => loadTickets();
-  $('filterPriority').onchange = () => loadTickets();
+  // Filters (lightweight top shimmer bar so typing isn't blocked)
+  $('filterSearch').oninput = () => { clearTimeout(STATE.searchTimer); STATE.searchTimer = setTimeout(() => loadTickets(false, true), 250); };
+  $('filterScope').onchange = () => loadTickets(false, true);
+  $('filterStatus').onchange = () => loadTickets(false, true);
+  $('filterPriority').onchange = () => loadTickets(false, true);
 
   // Create ticket
   $('fBeforeImages').onchange = (e) => handleImageSelection(e.target, 'create');
@@ -1104,7 +1143,7 @@ function bindEvents() {
       line_user_id: $('admUserLineId').value.trim(),
       telegram_chat_id: $('admUserTgId').value.trim(),
       status: $('admUserStatus').value
-    }));
+    }), 'กำลังบันทึกข้อมูลผู้ใช้...');
     $('adminUserModal').classList.add('hidden');
     showToast('บันทึกข้อมูลผู้ใช้แล้ว', 'success');
     await loadAdminData();
@@ -1121,7 +1160,7 @@ function bindEvents() {
       sla_low_hrs: $('admSlaLow').value,
       default_tech_id: $('admDefTech').value,
       backup_tech_id: $('admBakTech').value
-    }));
+    }), 'กำลังบันทึกหมวดหมู่และเกณฑ์ SLA...');
     $('adminCategoryModal').classList.add('hidden');
     showToast('บันทึกหมวดหมู่และเกณฑ์ SLA แล้ว', 'success');
     await loadAdminData();
@@ -1131,7 +1170,7 @@ function bindEvents() {
     ev.preventDefault();
     const key = $('admCfgKey').value;
     const val = $('admCfgValue').value;
-    await runWithLoading(() => adminSaveConfig(key, val));
+    await runWithLoading(() => adminSaveConfig(key, val), 'กำลังบันทึกการตั้งค่าระบบ...');
     $('adminConfigModal').classList.add('hidden');
     showToast(`บันทึกค่า ${key} แล้ว`, 'success');
     await loadAdminData();
@@ -1170,7 +1209,7 @@ function bindEvents() {
 
     const qSt = e.target.closest('[data-quick-status]');
     if (qSt) {
-      await runWithLoading(() => updateTicketStatus({ ticket_id: qSt.dataset.tid, new_status: qSt.dataset.quickStatus }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: qSt.dataset.tid, new_status: qSt.dataset.quickStatus }, STATE.user), 'กำลังอัปเดตสถานะ...');
       showToast(`อัปเดตสถานะเป็น ${statusLabel(qSt.dataset.quickStatus)} แล้ว`, 'success');
       openTicketDetail(qSt.dataset.tid);
       return loadTickets(true);
@@ -1179,7 +1218,7 @@ function bindEvents() {
     if (e.target.id === 'btnSubmitPending') {
       const reason = ($('actNotes')?.value || '').trim();
       if (!reason) return showToast('กรุณาระบุเหตุผลในการพักงาน', 'error');
-      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Pending', remark: reason }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Pending', remark: reason }, STATE.user), 'กำลังบันทึกการพักงาน...');
       showToast('พักงาน (หยุดนับ SLA ชั่วคราว) เรียบร้อยแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
@@ -1189,7 +1228,7 @@ function bindEvents() {
       const notes = ($('actNotes')?.value || '').trim();
       if (!notes) return showToast('กรุณาระบุรายละเอียดการแก้ไขปัญหา', 'error');
       if (STATE.resolveImages.length === 0) return showToast('กรุณาแนบรูปหลักฐานหลังซ่อมอย่างน้อย 1 รูป', 'error');
-      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Resolved', resolution_notes: notes, images: STATE.resolveImages }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Resolved', resolution_notes: notes, images: STATE.resolveImages }, STATE.user), 'กำลังอัปโหลดรูปและบันทึกผลซ่อม...');
       STATE.resolveImages = [];
       showToast('บันทึกการซ่อมเสร็จเรียบร้อยแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
@@ -1197,7 +1236,7 @@ function bindEvents() {
     }
 
     if (e.target.id === 'btnSubmitClose') {
-      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Closed', rating: STATE.ratingValue, feedback: ($('closeFeedback')?.value || '').trim() }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Closed', rating: STATE.ratingValue, feedback: ($('closeFeedback')?.value || '').trim() }, STATE.user), 'กำลังยืนยันปิดงาน...');
       showToast('ยืนยันปิดงานและบันทึกคะแนนประเมินแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
@@ -1206,7 +1245,7 @@ function bindEvents() {
     if (e.target.id === 'btnSubmitReopen') {
       const reason = ($('closeFeedback')?.value || '').trim();
       if (!reason) return showToast('กรุณาระบุเหตุผลที่ต้องการเปิดงานใหม่', 'error');
-      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Reopened', remark: reason }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Reopened', remark: reason }, STATE.user), 'กำลังเปิดใบงานใหม่...');
       showToast('เปิดงานใหม่ (Reopened) และแจ้งทีมช่างแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
@@ -1215,14 +1254,14 @@ function bindEvents() {
     if (e.target.id === 'btnSubmitCancel') {
       const reason = prompt('กรุณาระบุเหตุผลในการยกเลิกใบแจ้งซ่อม:');
       if (!reason?.trim()) return;
-      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Cancelled', remark: reason.trim() }, STATE.user));
+      await runWithLoading(() => updateTicketStatus({ ticket_id: e.target.dataset.tid, new_status: 'Cancelled', remark: reason.trim() }, STATE.user), 'กำลังยกเลิกใบแจ้งซ่อม...');
       showToast('ยกเลิกใบแจ้งซ่อมเรียบร้อยแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
     }
 
     if (e.target.id === 'btnSubmitReassign') {
-      await runWithLoading(() => reassignTicket({ ticket_id: e.target.dataset.tid, assigned_tech_id: $('admReassignTech').value, priority: $('admReassignPrio').value }, STATE.user));
+      await runWithLoading(() => reassignTicket({ ticket_id: e.target.dataset.tid, assigned_tech_id: $('admReassignTech').value, priority: $('admReassignPrio').value }, STATE.user), 'กำลังบันทึกการมอบหมาย...');
       showToast('บันทึกการมอบหมายแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
@@ -1231,7 +1270,7 @@ function bindEvents() {
     if (e.target.id === 'btnSubmitComment') {
       const msg = ($('newCommentText')?.value || '').trim();
       if (!msg) return showToast('กรุณากรอกข้อความ', 'error');
-      await runWithLoading(() => addComment(e.target.dataset.tid, msg, !!$('newCommentInternal')?.checked, STATE.user));
+      await runWithLoading(() => addComment(e.target.dataset.tid, msg, !!$('newCommentInternal')?.checked, STATE.user), 'กำลังส่งข้อความ...');
       showToast('ส่งข้อความเรียบร้อยแล้ว', 'success');
       return openTicketDetail(e.target.dataset.tid);
     }
