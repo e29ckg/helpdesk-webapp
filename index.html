@@ -10,7 +10,8 @@
   <title>ระบบแจ้งซ่อม-ทันที | Helpdesk Web App</title>
   <meta name="description" content="เว็บแอปแจ้งซ่อม-ทันที รองรับสแกน QR ประจำจุด, SLA 24/7, อัปเดตสถานะ Realtime และแจ้งเตือนผ่าน Telegram/LINE/Email">
   <link rel="manifest" href="/manifest.json">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="icon" type="image/png" href="/logo-mark.png">
+  <link rel="apple-touch-icon" href="/logo-mark.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -22,12 +23,10 @@
   <!-- LOGIN VIEW -->
   <div id="loginView" class="login-wrap hidden">
     <div class="login-card">
-      <div class="brand" style="margin-bottom:18px;">
-        <div class="brand-mark">HD</div>
-        <div>
-          <h1 class="brand-title" id="loginAppName">ระบบแจ้งซ่อม-ทันที</h1>
-          <div class="brand-sub">เข้าสู่ระบบผ่าน Google / LINE / Email OTP</div>
-        </div>
+      <div class="login-brand">
+        <img src="/logo.png" alt="ระบบแจ้งซ่อม-ทันที" class="login-logo-img">
+        <h1 class="brand-title" id="loginAppName" style="font-size:18px;margin-top:4px;">ระบบแจ้งซ่อม-ทันที</h1>
+        <div class="brand-sub">เข้าสู่ระบบผ่าน Google / LINE / Email OTP</div>
       </div>
 
       <div id="demoNotice" class="demo-notice hidden">
@@ -98,7 +97,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <div class="brand-mark">HD</div>
+          <div class="brand-mark"><img src="/logo-mark.png" alt="โลโก้ระบบแจ้งซ่อม-ทันที"></div>
           <div>
             <h1 class="brand-title" id="appTitle">ระบบแจ้งซ่อม-ทันที</h1>
             <div class="brand-sub">PWA Web App • SLA 24/7 • <span id="realtimeBadge">Realtime</span></div>
@@ -406,6 +405,142 @@
           <div id="linkCodeText" style="font-size:22px;font-weight:700;letter-spacing:3px;color:var(--primary);margin:4px 0;"></div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ADMIN USER MODAL -->
+  <div id="adminUserModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:580px;">
+      <div class="modal-head">
+        <h3 class="panel-title" id="admUserModalTitle">เพิ่มผู้ใช้งานใหม่</h3>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="adminUserModal">ปิด</button>
+      </div>
+      <form id="adminUserForm" class="modal-body">
+        <input type="hidden" id="admUserId">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="admUserEmail">อีเมล <span class="req">*</span></label>
+            <input type="email" id="admUserEmail" required placeholder="user@company.com">
+          </div>
+          <div class="form-group">
+            <label for="admUserName">ชื่อ-นามสกุล <span class="req">*</span></label>
+            <input type="text" id="admUserName" required placeholder="เช่น คุณสมชาย ใจดี">
+          </div>
+          <div class="form-group">
+            <label for="admUserRole">สิทธิ์การใช้งาน</label>
+            <select id="admUserRole">
+              <option value="User">User (ผู้แจ้งซ่อม)</option>
+              <option value="Technician">Technician (ช่างซ่อม)</option>
+              <option value="Admin">Admin (ผู้ดูแลระบบ)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="admUserStatus">สถานะบัญชี</label>
+            <select id="admUserStatus">
+              <option value="Active">Active (ใช้งานปกติ)</option>
+              <option value="Inactive">Inactive (ระงับการใช้งาน)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="admUserDept">แผนก</label>
+            <input type="text" id="admUserDept" placeholder="เช่น ฝ่ายเทคโนโลยีสารสนเทศ">
+          </div>
+          <div class="form-group">
+            <label for="admUserPhone">เบอร์ติดต่อ</label>
+            <input type="tel" id="admUserPhone" placeholder="เช่น 1001 หรือ 08x-xxx-xxxx">
+          </div>
+          <div class="form-group">
+            <label for="admUserLineId">LINE User ID (ไม่บังคับ)</label>
+            <input type="text" id="admUserLineId" placeholder="Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+          </div>
+          <div class="form-group">
+            <label for="admUserTgId">Telegram Chat ID (ไม่บังคับ)</label>
+            <input type="text" id="admUserTgId" placeholder="ตัวเลข Chat ID">
+          </div>
+        </div>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-secondary" data-close-modal="adminUserModal">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary" id="btnAdmSaveUser">บันทึกผู้ใช้</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ADMIN CATEGORY & SLA MODAL -->
+  <div id="adminCategoryModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:580px;">
+      <div class="modal-head">
+        <h3 class="panel-title" id="admCatModalTitle">เพิ่มหมวดหมู่งานซ่อม</h3>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="adminCategoryModal">ปิด</button>
+      </div>
+      <form id="adminCategoryForm" class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="admCatId">รหัสหมวดหมู่ (Category ID) <span class="req">*</span></label>
+            <input type="text" id="admCatId" required placeholder="เช่น CAT-NEW">
+          </div>
+          <div class="form-group">
+            <label for="admCatName">ชื่อหมวดหมู่ <span class="req">*</span></label>
+            <input type="text" id="admCatName" required placeholder="เช่น Hardware (คอมพิวเตอร์)">
+          </div>
+          <div class="form-group">
+            <label for="admSlaCrit">SLA ฉุกเฉิน (ชม.)</label>
+            <input type="number" id="admSlaCrit" min="1" value="2" required>
+          </div>
+          <div class="form-group">
+            <label for="admSlaHigh">SLA เร่งด่วน (ชม.)</label>
+            <input type="number" id="admSlaHigh" min="1" value="4" required>
+          </div>
+          <div class="form-group">
+            <label for="admSlaMed">SLA ปกติ (ชม.)</label>
+            <input type="number" id="admSlaMed" min="1" value="12" required>
+          </div>
+          <div class="form-group">
+            <label for="admSlaLow">SLA ไม่เร่งด่วน (ชม.)</label>
+            <input type="number" id="admSlaLow" min="1" value="24" required>
+          </div>
+          <div class="form-group">
+            <label for="admDefTech">ช่างผู้รับผิดชอบหลัก</label>
+            <select id="admDefTech"></select>
+          </div>
+          <div class="form-group">
+            <label for="admBakTech">ช่างสำรอง</label>
+            <select id="admBakTech"></select>
+          </div>
+        </div>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-secondary" data-close-modal="adminCategoryModal">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary" id="btnAdmSaveCat">บันทึกหมวดหมู่</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ADMIN CONFIG MODAL -->
+  <div id="adminConfigModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:540px;">
+      <div class="modal-head">
+        <h3 class="panel-title">แก้ไขการตั้งค่าระบบ</h3>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="adminConfigModal">ปิด</button>
+      </div>
+      <form id="adminConfigForm" class="modal-body">
+        <div class="form-group" style="margin-bottom:12px;">
+          <label>Config Key</label>
+          <input type="text" id="admCfgKey" readonly style="background:var(--surface-subtle);font-family:'Courier New',monospace;font-weight:600;">
+        </div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label>คำอธิบาย</label>
+          <div id="admCfgDesc" style="font-size:13px;color:var(--ink-muted);padding:4px 0;"></div>
+        </div>
+        <div class="form-group">
+          <label for="admCfgValue">ค่าตั้งค่า <span class="req">*</span></label>
+          <textarea id="admCfgValue" rows="3" required></textarea>
+        </div>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-secondary" data-close-modal="adminConfigModal">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary" id="btnAdmSaveCfg">บันทึกการตั้งค่า</button>
+        </div>
+      </form>
     </div>
   </div>
 

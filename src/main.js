@@ -30,7 +30,7 @@ import {
   unsubscribeRealtime
 } from './lib/api.js';
 import { compressImageFile } from './lib/imageCompressor.js';
-import { drawQrPosterToCanvas, buildLocationQrUrl } from './lib/qr.js';
+import { drawQrPosterToCanvas, buildLocationQrUrl, ensureQrLogoLoaded } from './lib/qr.js';
 import { formatBangkokDateTime } from './lib/sla.js';
 
 const STATE = {
@@ -43,7 +43,8 @@ const STATE = {
   realtimeChannel: null,
   searchTimer: null,
   isInitializing: false,
-  pendingReinit: false
+  pendingReinit: false,
+  adminData: { users: [], categories: [], configs: [], errorLogs: [] }
 };
 
 /* ================= HELPERS ================= */
@@ -803,60 +804,95 @@ function generateAllLocationQrs() {
 /* ================= ADMIN CONSOLE ================= */
 async function loadAdminData() {
   const data = await runWithLoading(() => getAdminAllData());
+  STATE.adminData = data;
   renderAdminUsers(data.users);
   renderAdminCategories(data.categories);
   renderAdminConfigs(data.configs);
   renderAdminErrors(data.errorLogs);
 }
 
+function populateAdminTechSelects() {
+  const techs = (STATE.adminData.users || []).filter((u) => (u.role === 'Technician' || u.role === 'Admin') && u.status === 'Active');
+  const opts = '<option value="">-- ไม่ระบุ --</option>' +
+    techs.map((t) => `<option value="${esc(t.user_id)}">${esc(t.user_id)} — ${esc(t.full_name)}</option>`).join('');
+  $('admDefTech').innerHTML = opts;
+  $('admBakTech').innerHTML = opts;
+}
+
+function openAdminUserModal(user = null) {
+  const isEdit = Boolean(user);
+  $('admUserModalTitle').textContent = isEdit ? `แก้ไขข้อมูลผู้ใช้งาน (${user.user_id})` : 'เพิ่มผู้ใช้งานใหม่';
+  $('admUserId').value = user?.user_id || '';
+  $('admUserEmail').value = user?.email || '';
+  $('admUserName').value = user?.full_name || '';
+  $('admUserRole').value = user?.role || 'User';
+  $('admUserStatus').value = user?.status || 'Active';
+  $('admUserDept').value = user?.department || '';
+  $('admUserPhone').value = user?.phone || '';
+  $('admUserLineId').value = user?.line_user_id || '';
+  $('admUserTgId').value = user?.telegram_chat_id || '';
+  $('adminUserModal').classList.remove('hidden');
+  setTimeout(() => $('admUserEmail').focus(), 60);
+}
+
+function openAdminCategoryModal(cat = null) {
+  const isEdit = Boolean(cat);
+  populateAdminTechSelects();
+  $('admCatModalTitle').textContent = isEdit ? `แก้ไขหมวดหมู่ (${cat.category_id})` : 'เพิ่มหมวดหมู่งานซ่อมใหม่';
+  $('admCatId').value = cat?.category_id || '';
+  $('admCatId').readOnly = isEdit;
+  $('admCatId').style.background = isEdit ? 'var(--surface-subtle)' : '';
+  $('admCatName').value = cat?.category_name || '';
+  $('admSlaCrit').value = cat?.sla_critical_hrs ?? 2;
+  $('admSlaHigh').value = cat?.sla_high_hrs ?? 4;
+  $('admSlaMed').value = cat?.sla_medium_hrs ?? 12;
+  $('admSlaLow').value = cat?.sla_low_hrs ?? 24;
+  $('admDefTech').value = cat?.default_tech_id || '';
+  $('admBakTech').value = cat?.backup_tech_id || '';
+  $('adminCategoryModal').classList.remove('hidden');
+  setTimeout(() => (isEdit ? $('admCatName') : $('admCatId')).focus(), 60);
+}
+
+function openAdminConfigModal(cfg) {
+  $('admCfgKey').value = cfg.config_key || '';
+  $('admCfgDesc').textContent = cfg.description || '-';
+  $('admCfgValue').value = cfg.config_value ?? '';
+  $('adminConfigModal').classList.remove('hidden');
+  setTimeout(() => $('admCfgValue').focus(), 60);
+}
+
 function renderAdminUsers(users) {
   $('adminUsersPane').innerHTML = `
-    <div style="padding:12px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;margin-bottom:14px;">
-      <div style="font-weight:600;margin-bottom:8px;">เพิ่ม / แก้ไขผู้ใช้งาน</div>
-      <div class="form-grid">
-        <input type="hidden" id="admUserId">
-        <div class="form-group"><label>อีเมล *</label><input type="email" id="admUserEmail" placeholder="user@company.com"></div>
-        <div class="form-group"><label>ชื่อ-นามสกุล *</label><input type="text" id="admUserName"></div>
-        <div class="form-group"><label>สิทธิ์</label><select id="admUserRole"><option value="User">User</option><option value="Technician">Technician</option><option value="Admin">Admin</option></select></div>
-        <div class="form-group"><label>แผนก</label><input type="text" id="admUserDept"></div>
-        <div class="form-group"><label>เบอร์ติดต่อ</label><input type="text" id="admUserPhone"></div>
-        <div class="form-group"><label>สถานะ</label><select id="admUserStatus"><option value="Active">Active</option><option value="Inactive">Inactive</option></select></div>
-      </div>
-      <div style="margin-top:10px;display:flex;gap:8px;">
-        <button class="btn btn-primary btn-sm" id="btnAdmSaveUser">บันทึกผู้ใช้</button>
-        <button class="btn btn-secondary btn-sm" id="btnAdmClearUser">ล้างฟอร์ม</button>
-      </div>
+    <div class="admin-pane-bar">
+      <div class="admin-pane-hint">ผู้ใช้งานทั้งหมด ${users.length} บัญชี</div>
+      <button type="button" class="btn btn-primary btn-sm" id="btnOpenAddUserModal">+ เพิ่มผู้ใช้งาน</button>
     </div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>ชื่อ-นามสกุล</th><th>อีเมล</th><th>สิทธิ์</th><th>แผนก</th><th>สถานะ</th><th></th></tr></thead><tbody>
-      ${users.map((u) => `<tr><td>${esc(u.user_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(u.department)}</td><td>${esc(u.status)}</td><td><button class="btn btn-secondary btn-sm" data-edit-user='${esc(JSON.stringify(u))}'>แก้ไข</button></td></tr>`).join('')}
+      ${users.map((u) => `<tr><td>${esc(u.user_id)}</td><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(u.department)}</td><td>${esc(u.status)}</td><td><button type="button" class="btn btn-secondary btn-sm" data-edit-user='${esc(JSON.stringify(u))}'>แก้ไข</button></td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
 function renderAdminCategories(cats) {
+  const usersMap = {};
+  (STATE.adminData.users || []).forEach((u) => { usersMap[u.user_id] = u.full_name; });
   $('adminCategoriesPane').innerHTML = `
-    <div style="padding:12px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;margin-bottom:14px;">
-      <div style="font-weight:600;margin-bottom:8px;">เพิ่ม / แก้ไขหมวดหมู่และเกณฑ์ SLA 24/7 (ชม.)</div>
-      <div class="form-grid">
-        <div class="form-group"><label>Category ID *</label><input type="text" id="admCatId" placeholder="CAT-NEW"></div>
-        <div class="form-group"><label>ชื่อหมวดหมู่ *</label><input type="text" id="admCatName"></div>
-        <div class="form-group"><label>SLA Critical</label><input type="number" id="admSlaCrit" value="2"></div>
-        <div class="form-group"><label>SLA High</label><input type="number" id="admSlaHigh" value="4"></div>
-        <div class="form-group"><label>SLA Medium</label><input type="number" id="admSlaMed" value="12"></div>
-        <div class="form-group"><label>SLA Low</label><input type="number" id="admSlaLow" value="24"></div>
-        <div class="form-group"><label>ช่างหลัก (User ID)</label><input type="text" id="admDefTech" placeholder="USR-002"></div>
-        <div class="form-group"><label>ช่างสำรอง (User ID)</label><input type="text" id="admBakTech" placeholder="USR-003"></div>
-      </div>
-      <div style="margin-top:10px;"><button class="btn btn-primary btn-sm" id="btnAdmSaveCat">บันทึกหมวดหมู่</button></div>
+    <div class="admin-pane-bar">
+      <div class="admin-pane-hint">หมวดหมู่งานซ่อมและเกณฑ์ SLA 24/7 (ฉุกเฉิน / เร่งด่วน / ปกติ / ไม่เร่งด่วน — หน่วยชั่วโมง)</div>
+      <button type="button" class="btn btn-primary btn-sm" id="btnOpenAddCatModal">+ เพิ่มหมวดหมู่</button>
     </div>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>หมวดหมู่</th><th>Crit/High/Med/Low</th><th>ช่างหลัก / สำรอง</th><th></th></tr></thead><tbody>
-      ${cats.map((c) => `<tr><td>${esc(c.category_id)}</td><td>${esc(c.category_name)}</td><td>${c.sla_critical_hrs}/${c.sla_high_hrs}/${c.sla_medium_hrs}/${c.sla_low_hrs}</td><td>${esc(c.default_tech_id || '-')} / ${esc(c.backup_tech_id || '-')}</td><td><button class="btn btn-secondary btn-sm" data-edit-cat='${esc(JSON.stringify(c))}'>แก้ไข</button></td></tr>`).join('')}
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>หมวดหมู่</th><th>SLA (ชม.)</th><th>ช่างหลัก / สำรอง</th><th></th></tr></thead><tbody>
+      ${cats.map((c) => `<tr><td>${esc(c.category_id)}</td><td>${esc(c.category_name)}</td><td>${c.sla_critical_hrs}/${c.sla_high_hrs}/${c.sla_medium_hrs}/${c.sla_low_hrs}</td><td>${esc(usersMap[c.default_tech_id] || c.default_tech_id || '-')} / ${esc(usersMap[c.backup_tech_id] || c.backup_tech_id || '-')}</td><td><button type="button" class="btn btn-secondary btn-sm" data-edit-cat='${esc(JSON.stringify(c))}'>แก้ไข</button></td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
 function renderAdminConfigs(configs) {
-  $('adminConfigPane').innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Config Key</th><th>ค่าตั้งค่า</th><th>คำอธิบาย</th><th></th></tr></thead><tbody>
-    ${configs.map((c, i) => `<tr><td><code>${esc(c.config_key)}</code></td><td><input type="text" id="cfgVal_${i}" value="${esc(c.config_value)}"></td><td style="font-size:12px;color:var(--ink-soft);">${esc(c.description)}</td><td><button class="btn btn-primary btn-sm" data-save-cfg="${esc(c.config_key)}:${i}">บันทึก</button></td></tr>`).join('')}
-  </tbody></table></div>`;
+  $('adminConfigPane').innerHTML = `
+    <div class="admin-pane-bar">
+      <div class="admin-pane-hint">คลิก "แก้ไข" ในรายการที่ต้องการเพื่อปรับค่าตั้งค่าระบบ</div>
+    </div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Config Key</th><th>ค่าตั้งค่าปัจจุบัน</th><th>คำอธิบาย</th><th></th></tr></thead><tbody>
+      ${configs.map((c) => `<tr><td><code>${esc(c.config_key)}</code></td><td style="max-width:300px;word-break:break-word;">${esc(c.config_value)}</td><td style="font-size:12px;color:var(--ink-soft);">${esc(c.description)}</td><td><button type="button" class="btn btn-secondary btn-sm" data-edit-cfg='${esc(JSON.stringify(c))}'>แก้ไข</button></td></tr>`).join('')}
+    </tbody></table></div>`;
 }
 
 function renderAdminErrors(logs) {
@@ -970,16 +1006,18 @@ function bindEvents() {
   // QR Studio
   ['qrBaseUrl', 'qrLocationInput', 'qrAssetInput', 'qrHeaderLabel'].forEach((id) => { $(id).oninput = renderSingleQrPoster; });
   $('qrCategorySelect').onchange = renderSingleQrPoster;
-  $('btnDownloadQrPng').onclick = () => {
+  $('btnDownloadQrPng').onclick = async () => {
     const opts = getSelectedQrOptions();
     if (!opts.url) return showToast('กรุณากรอก URL หลักก่อน', 'error');
+    await ensureQrLogoLoaded();
     drawQrPosterToCanvas($('singleQrCanvas'), opts);
     triggerPngDownload($('singleQrCanvas'), `QR_${sanitizeFileName(opts.location)}.png`);
     showToast('ดาวน์โหลดป้าย QR Code แล้ว', 'success');
   };
-  $('btnPrintSingleQr').onclick = () => {
+  $('btnPrintSingleQr').onclick = async () => {
     const opts = getSelectedQrOptions();
     if (!opts.url) return showToast('กรุณากรอก URL หลักก่อน', 'error');
+    await ensureQrLogoLoaded();
     drawQrPosterToCanvas($('singleQrCanvas'), opts);
     $('qrPrintArea').className = 'print-single';
     $('qrPrintArea').innerHTML = `<div class="print-poster-item"><img src="${$('singleQrCanvas').toDataURL('image/png')}" alt="QR Poster"></div>`;
@@ -1000,10 +1038,11 @@ function bindEvents() {
     showToast(`บันทึกสถานที่ "${loc}" แล้ว`, 'success');
   };
   $('btnGenBatchQr').onclick = generateAllLocationQrs;
-  $('btnPrintAllQr').onclick = () => {
+  $('btnPrintAllQr').onclick = async () => {
     const locations = STATE.bootstrap?.locations || [];
     if (locations.length === 0) return showToast('ยังไม่มีรายชื่อสถานที่', 'error');
-    if (!$('batchQrCanvas_0')) generateAllLocationQrs();
+    await ensureQrLogoLoaded();
+    generateAllLocationQrs();
     $('qrPrintArea').className = '';
     $('qrPrintArea').innerHTML = locations.map((loc, idx) => {
       const cv = $(`batchQrCanvas_${idx}`);
@@ -1039,10 +1078,64 @@ function bindEvents() {
     showToast(`สร้างรหัสเชื่อมต่อแล้ว (มีอายุ ${res.expires_minutes} นาที)`, 'success');
   };
 
-  // Ticket modal close
+  // Modals close (backdrop, buttons & Escape key)
   $('btnCloseTicketModal').onclick = () => $('ticketModal').classList.add('hidden');
-  $('ticketModal').onclick = (e) => { if (e.target === $('ticketModal')) $('ticketModal').classList.add('hidden'); };
-  $('profileModal').onclick = (e) => { if (e.target === $('profileModal')) $('profileModal').classList.add('hidden'); };
+  ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal'].forEach((id) => {
+    $(id).onclick = (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); };
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal'].forEach((id) => {
+        $(id).classList.add('hidden');
+      });
+    }
+  });
+
+  // Admin modal form submits
+  $('adminUserForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    await runWithLoading(() => adminSaveUser({
+      user_id: $('admUserId').value || undefined,
+      email: $('admUserEmail').value.trim().toLowerCase(),
+      full_name: $('admUserName').value.trim(),
+      role: $('admUserRole').value,
+      department: $('admUserDept').value.trim(),
+      phone: $('admUserPhone').value.trim(),
+      line_user_id: $('admUserLineId').value.trim(),
+      telegram_chat_id: $('admUserTgId').value.trim(),
+      status: $('admUserStatus').value
+    }));
+    $('adminUserModal').classList.add('hidden');
+    showToast('บันทึกข้อมูลผู้ใช้แล้ว', 'success');
+    await loadAdminData();
+  };
+
+  $('adminCategoryForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    await runWithLoading(() => adminSaveCategory({
+      category_id: $('admCatId').value,
+      category_name: $('admCatName').value,
+      sla_critical_hrs: $('admSlaCrit').value,
+      sla_high_hrs: $('admSlaHigh').value,
+      sla_medium_hrs: $('admSlaMed').value,
+      sla_low_hrs: $('admSlaLow').value,
+      default_tech_id: $('admDefTech').value,
+      backup_tech_id: $('admBakTech').value
+    }));
+    $('adminCategoryModal').classList.add('hidden');
+    showToast('บันทึกหมวดหมู่และเกณฑ์ SLA แล้ว', 'success');
+    await loadAdminData();
+  };
+
+  $('adminConfigForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const key = $('admCfgKey').value;
+    const val = $('admCfgValue').value;
+    await runWithLoading(() => adminSaveConfig(key, val));
+    $('adminConfigModal').classList.add('hidden');
+    showToast(`บันทึกค่า ${key} แล้ว`, 'success');
+    await loadAdminData();
+  };
 
   // Admin sub-tabs
   $('btnReloadAdmin').onclick = loadAdminData;
@@ -1143,68 +1236,33 @@ function bindEvents() {
       return openTicketDetail(e.target.dataset.tid);
     }
 
-    // Admin actions
-    if (e.target.id === 'btnAdmSaveUser') {
-      await runWithLoading(() => adminSaveUser({
-        user_id: $('admUserId').value || undefined,
-        email: $('admUserEmail').value.trim().toLowerCase(),
-        full_name: $('admUserName').value.trim(),
-        role: $('admUserRole').value,
-        department: $('admUserDept').value.trim(),
-        phone: $('admUserPhone').value.trim(),
-        status: $('admUserStatus').value
-      }));
-      showToast('บันทึกข้อมูลผู้ใช้แล้ว', 'success');
-      return loadAdminData();
+    // Admin modal open/close & actions
+    const closeModalBtn = e.target.closest('[data-close-modal]');
+    if (closeModalBtn) {
+      $(closeModalBtn.dataset.closeModal)?.classList.add('hidden');
+      return;
     }
-    if (e.target.id === 'btnAdmClearUser') {
-      ['admUserId', 'admUserEmail', 'admUserName', 'admUserDept', 'admUserPhone'].forEach((id) => { $(id).value = ''; });
+    if (e.target.id === 'btnOpenAddUserModal') {
+      openAdminUserModal(null);
       return;
     }
     const editUserBtn = e.target.closest('[data-edit-user]');
     if (editUserBtn) {
-      const u = JSON.parse(editUserBtn.dataset.editUser);
-      $('admUserId').value = u.user_id || '';
-      $('admUserEmail').value = u.email || '';
-      $('admUserName').value = u.full_name || '';
-      $('admUserRole').value = u.role || 'User';
-      $('admUserDept').value = u.department || '';
-      $('admUserPhone').value = u.phone || '';
-      $('admUserStatus').value = u.status || 'Active';
+      openAdminUserModal(JSON.parse(editUserBtn.dataset.editUser));
       return;
     }
-    if (e.target.id === 'btnAdmSaveCat') {
-      await runWithLoading(() => adminSaveCategory({
-        category_id: $('admCatId').value,
-        category_name: $('admCatName').value,
-        sla_critical_hrs: $('admSlaCrit').value,
-        sla_high_hrs: $('admSlaHigh').value,
-        sla_medium_hrs: $('admSlaMed').value,
-        sla_low_hrs: $('admSlaLow').value,
-        default_tech_id: $('admDefTech').value,
-        backup_tech_id: $('admBakTech').value
-      }));
-      showToast('บันทึกหมวดหมู่แล้ว', 'success');
-      return loadAdminData();
+    if (e.target.id === 'btnOpenAddCatModal') {
+      openAdminCategoryModal(null);
+      return;
     }
     const editCatBtn = e.target.closest('[data-edit-cat]');
     if (editCatBtn) {
-      const c = JSON.parse(editCatBtn.dataset.editCat);
-      $('admCatId').value = c.category_id;
-      $('admCatName').value = c.category_name;
-      $('admSlaCrit').value = c.sla_critical_hrs;
-      $('admSlaHigh').value = c.sla_high_hrs;
-      $('admSlaMed').value = c.sla_medium_hrs;
-      $('admSlaLow').value = c.sla_low_hrs;
-      $('admDefTech').value = c.default_tech_id || '';
-      $('admBakTech').value = c.backup_tech_id || '';
+      openAdminCategoryModal(JSON.parse(editCatBtn.dataset.editCat));
       return;
     }
-    const saveCfgBtn = e.target.closest('[data-save-cfg]');
-    if (saveCfgBtn) {
-      const [key, idx] = saveCfgBtn.dataset.saveCfg.split(':');
-      await runWithLoading(() => adminSaveConfig(key, $(`cfgVal_${idx}`).value));
-      showToast(`บันทึกค่า ${key} แล้ว`, 'success');
+    const editCfgBtn = e.target.closest('[data-edit-cfg]');
+    if (editCfgBtn) {
+      openAdminConfigModal(JSON.parse(editCfgBtn.dataset.editCfg));
       return;
     }
     const resErrBtn = e.target.closest('[data-resolve-err]');

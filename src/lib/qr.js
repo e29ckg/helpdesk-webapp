@@ -1,10 +1,52 @@
 import qrcode from 'qrcode-generator';
 
+let cachedLogoImg = null;
+let logoLoadPromise = null;
+
+export function ensureQrLogoLoaded(src = '/logo-mark.png') {
+  if (cachedLogoImg && cachedLogoImg.complete && cachedLogoImg.naturalWidth > 0) {
+    return Promise.resolve(cachedLogoImg);
+  }
+  if (!logoLoadPromise) {
+    logoLoadPromise = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        cachedLogoImg = img;
+        resolve(img);
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+  return logoLoadPromise;
+}
+
+// Start preloading immediately when module loads in browser
+if (typeof window !== 'undefined') {
+  ensureQrLogoLoaded();
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
 /**
- * Draws a crisp 800x1040 print-ready QR code poster onto an HTMLCanvasElement
+ * Draws a crisp 800x1040 print-ready QR code poster with embedded system logo
  */
 export function drawQrPosterToCanvas(canvas, opts) {
-  const qr = qrcode(0, 'M');
+  // Error Correction 'H' (30%) ensures reliable scanning even with center logo
+  const qr = qrcode(0, 'H');
   qr.addData(opts.url, 'Byte');
   qr.make();
 
@@ -23,17 +65,45 @@ export function drawQrPosterToCanvas(canvas, opts) {
 
   // Header banner
   ctx.fillStyle = '#1e3a8a';
-  ctx.fillRect(18, 18, W - 36, 150);
+  ctx.fillRect(18, 18, W - 36, 152);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.font = '700 34px Prompt, sans-serif';
-  ctx.fillText(opts.appName || 'ระบบแจ้งซ่อม-ทันที', W / 2, 82);
-  ctx.font = '500 22px Prompt, sans-serif';
-  ctx.fillStyle = '#dbeafe';
-  ctx.fillText(opts.headerLabel || 'สแกน QR Code เพื่อแจ้งซ่อมประจำจุด', W / 2, 130);
+  const logoReady = cachedLogoImg && cachedLogoImg.complete && cachedLogoImg.naturalWidth > 0;
+  if (logoReady) {
+    // Logo badge on left of header
+    const lx = 54;
+    const ly = 44;
+    const ls = 100;
+    ctx.save();
+    drawRoundedRect(ctx, lx, ly, ls, ls, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.clip();
+    ctx.drawImage(cachedLogoImg, lx + 6, ly + 6, ls - 12, ls - 12);
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 34px Prompt, sans-serif';
+    ctx.fillText(opts.appName || 'ระบบแจ้งซ่อม-ทันที', 176, 86, W - 220);
+    ctx.font = '500 21px Prompt, sans-serif';
+    ctx.fillStyle = '#dbeafe';
+    ctx.fillText(opts.headerLabel || 'สแกน QR Code เพื่อแจ้งซ่อมประจำจุด', 176, 130, W - 220);
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '700 34px Prompt, sans-serif';
+    ctx.fillText(opts.appName || 'ระบบแจ้งซ่อม-ทันที', W / 2, 82);
+    ctx.font = '500 22px Prompt, sans-serif';
+    ctx.fillStyle = '#dbeafe';
+    ctx.fillText(opts.headerLabel || 'สแกน QR Code เพื่อแจ้งซ่อมประจำจุด', W / 2, 130);
+    // Automatically redraw once logo finishes loading
+    ensureQrLogoLoaded().then((img) => {
+      if (img) drawQrPosterToCanvas(canvas, opts);
+    });
+  }
 
   // Location block
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#f1f5f9';
   ctx.fillRect(54, 194, W - 108, 108);
   ctx.strokeStyle = '#e2e8f0';
@@ -74,6 +144,23 @@ export function drawQrPosterToCanvas(canvas, opts) {
         ctx.fillRect(x, y, w, h);
       }
     }
+  }
+
+  // Center logo badge inside QR code (<= 20% of QR width, safe with EC Level 'H')
+  if (logoReady) {
+    const badgeSize = 86;
+    const bx = Math.round(startX + (qrBox - badgeSize) / 2);
+    const by = Math.round(startY + (qrBox - badgeSize) / 2);
+    ctx.save();
+    drawRoundedRect(ctx, bx, by, badgeSize, badgeSize, 16);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.stroke();
+    ctx.clip();
+    ctx.drawImage(cachedLogoImg, bx + 7, by + 7, badgeSize - 14, badgeSize - 14);
+    ctx.restore();
   }
 
   // Optional category / asset metadata

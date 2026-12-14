@@ -1,5 +1,5 @@
-const CACHE_NAME = 'helpdesk-pwa-v3';
-const SHELL = ['/', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'helpdesk-pwa-v4';
+const SHELL = ['/', '/manifest.json', '/logo-mark.png', '/logo.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL)));
