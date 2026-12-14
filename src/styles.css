@@ -28,6 +28,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
   background: var(--bg);
   color: var(--ink);
   font-family: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -36,6 +38,11 @@ html, body {
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+#appView, #loginView {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .hidden { display: none !important; }
@@ -79,6 +86,8 @@ html, body {
   position: sticky;
   top: 0;
   z-index: 40;
+  width: 100%;
+  max-width: 100%;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
@@ -153,6 +162,8 @@ html, body {
 
 /* Nav Tabs */
 .nav-bar {
+  width: 100%;
+  max-width: 100%;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -167,6 +178,8 @@ html, body {
   padding: 0 16px;
   display: flex;
   gap: 4px;
+  width: max-content;
+  min-width: 100%;
 }
 .nav-tab {
   border: none;
@@ -185,8 +198,11 @@ html, body {
 .nav-tab.active { color: var(--primary); font-weight: 600; border-bottom-color: var(--primary); }
 
 /* Layout */
-.container { max-width: 1180px; margin: 0 auto; padding: 18px 16px 48px; }
+.container { width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 16px 48px; }
 .panel {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -202,7 +218,66 @@ html, body {
   gap: 10px;
   margin-bottom: 14px;
 }
+.panel-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .panel-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+
+/* Reusable Section Boxes (clear visual grouping across desktop & mobile) */
+.section-stack { display: flex; flex-direction: column; gap: 14px; }
+.section-box {
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.section-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.section-box-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.section-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.section-box-body { padding: 14px; }
+
+.prio-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.prio-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.prio-legend-item i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
 
 /* Forms */
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -509,7 +584,8 @@ table.data-table input[type="text"] { min-width: 170px; }
 .modal-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .modal-head-info { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .modal-body { padding: 18px; max-height: 82vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-#ticketModalBody {
+#ticketModalBody,
+.modal-body-tinted {
   background: #f1f5f9;
   display: flex;
   flex-direction: column;
@@ -518,6 +594,7 @@ table.data-table input[type="text"] { min-width: 170px; }
 
 /* Ticket Detail Modal Sections */
 .tm-section {
+  flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -803,8 +880,9 @@ table.data-table input[type="text"] { min-width: 170px; }
 }
 
 @media (max-width: 780px) { .qr-studio-grid { grid-template-columns: 1fr; } }
-@media (max-width: 680px) {
+@media (max-width: 720px) {
   .form-grid, .detail-grid { grid-template-columns: 1fr; }
+  .form-group, .tm-info-item, .section-box, .tm-section { min-width: 0; max-width: 100%; }
 
   /* Prevent iOS Safari zoom on input focus */
   input[type="text"],
@@ -846,8 +924,13 @@ table.data-table input[type="text"] { min-width: 170px; }
 
   /* Layout & Panels */
   .container { padding: 12px 10px calc(36px + env(safe-area-inset-bottom, 0px)); }
-  .panel { padding: 14px 12px; border-radius: 10px; }
+  .panel { padding: 12px 10px; border-radius: 10px; }
   .panel-header { margin-bottom: 12px; }
+  .panel-header-actions { width: 100%; }
+  .panel-header-actions .btn { flex: 1 1 auto; }
+  .section-box-head { padding: 9px 12px; }
+  .section-box-body { padding: 12px; }
+  .prio-legend { gap: 6px 10px; font-size: 11px; }
   .login-wrap { margin: 16px auto; padding: 0 12px; }
   .login-card { padding: 20px 16px; }
   .demo-top-bar { font-size: 11.5px; padding: 6px 10px; }
@@ -876,7 +959,7 @@ table.data-table input[type="text"] { min-width: 170px; }
 
   /* Modals */
   .modal-backdrop { padding: 10px 8px calc(12px + env(safe-area-inset-bottom, 0px)); }
-  .modal { border-radius: 12px; }
+  .modal { width: 100% !important; max-width: 100% !important; border-radius: 12px; }
   .modal-head { padding: 12px 14px; align-items: flex-start; }
   .modal-body { padding: 12px; max-height: 84dvh; }
   .tm-section-body { padding: 12px; }

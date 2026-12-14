@@ -137,37 +137,62 @@
       <section id="sec-tickets">
         <div class="panel">
           <div class="panel-header">
-            <h2 class="panel-title">รายการใบแจ้งซ่อม</h2>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 class="panel-title">รายการใบแจ้งซ่อม</h2>
+              <span id="ticketCountBadge" class="tm-section-count">0 รายการ</span>
+            </div>
+            <div class="panel-header-actions">
               <button id="btnRefreshTickets" class="btn btn-secondary btn-sm">รีเฟรช</button>
               <button id="btnGoCreate" class="btn btn-primary btn-sm">+ แจ้งซ่อมใหม่</button>
             </div>
           </div>
-          <div class="toolbar">
-            <input type="text" id="filterSearch" class="search-box" placeholder="ค้นหา Ticket ID, อาการ, สถานที่, ครุภัณฑ์...">
-            <select id="filterScope" class="hidden">
-              <option value="all">ใบงานทั้งหมด</option>
-              <option value="mine">เฉพาะงานของฉัน</option>
-            </select>
-            <select id="filterStatus">
-              <option value="ALL">ทุกสถานะ</option>
-              <option value="New">ใหม่</option>
-              <option value="In Progress">กำลังซ่อม</option>
-              <option value="Pending">พักงาน</option>
-              <option value="Resolved">รอตรวจรับ</option>
-              <option value="Reopened">เปิดใหม่</option>
-              <option value="Closed">ปิดงานแล้ว</option>
-              <option value="Cancelled">ยกเลิก</option>
-            </select>
-            <select id="filterPriority">
-              <option value="ALL">ทุกระดับความสำคัญ</option>
-              <option value="Critical">ฉุกเฉิน</option>
-              <option value="High">เร่งด่วน</option>
-              <option value="Medium">ปกติ</option>
-              <option value="Low">ไม่เร่งด่วน</option>
-            </select>
+
+          <div class="section-box" style="margin-bottom:14px;">
+            <div class="section-box-head">
+              <span class="section-box-title"><span class="tm-section-dot"></span>ค้นหาและตัวกรองรายการ</span>
+            </div>
+            <div class="section-box-body">
+              <div class="toolbar" style="margin-bottom:0;">
+                <input type="text" id="filterSearch" class="search-box" placeholder="ค้นหา Ticket ID, อาการ, สถานที่, ครุภัณฑ์...">
+                <select id="filterScope" class="hidden">
+                  <option value="all">ใบงานทั้งหมด</option>
+                  <option value="mine">เฉพาะงานของฉัน</option>
+                </select>
+                <select id="filterStatus">
+                  <option value="ALL">ทุกสถานะ</option>
+                  <option value="New">ใหม่</option>
+                  <option value="In Progress">กำลังซ่อม</option>
+                  <option value="Pending">พักงาน</option>
+                  <option value="Resolved">รอตรวจรับ</option>
+                  <option value="Reopened">เปิดใหม่</option>
+                  <option value="Closed">ปิดงานแล้ว</option>
+                  <option value="Cancelled">ยกเลิก</option>
+                </select>
+                <select id="filterPriority">
+                  <option value="ALL">ทุกระดับความสำคัญ</option>
+                  <option value="Critical">ฉุกเฉิน</option>
+                  <option value="High">เร่งด่วน</option>
+                  <option value="Medium">ปกติ</option>
+                  <option value="Low">ไม่เร่งด่วน</option>
+                </select>
+              </div>
+            </div>
           </div>
-          <div id="ticketList" class="ticket-list"></div>
+
+          <div class="section-box">
+            <div class="section-box-head">
+              <span class="section-box-title"><span class="tm-section-dot"></span>รายการใบงาน</span>
+              <div class="prio-legend" aria-label="คำอธิบายสีระดับความสำคัญ">
+                <span class="prio-legend-item"><i style="background:#dc2626;"></i>ฉุกเฉิน</span>
+                <span class="prio-legend-item"><i style="background:#ea580c;"></i>เร่งด่วน</span>
+                <span class="prio-legend-item"><i style="background:#0284c7;"></i>ปกติ</span>
+                <span class="prio-legend-item"><i style="background:#16a34a;"></i>ไม่เร่งด่วน</span>
+              </div>
+            </div>
+            <div class="section-box-body">
+              <div id="ticketList" class="ticket-list"></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -195,58 +220,85 @@
               <button type="button" id="btnGuestGoLogin" class="btn btn-secondary">เข้าสู่ระบบ</button>
             </div>
           </div>
-          <form id="createTicketForm">
-            <div class="form-grid">
-              <div class="form-group full hidden" id="guestReporterGroup">
-                <label for="fReporterName">ชื่อ-นามสกุลผู้แจ้ง <span class="req">*</span></label>
-                <input type="text" id="fReporterName" placeholder="เช่น คุณสมชาย ใจดี">
+          <form id="createTicketForm" class="section-stack">
+            <!-- Section 1: Reporter & Location -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">1</span>ข้อมูลผู้แจ้งและสถานที่</span>
               </div>
-              <div class="form-group">
-                <label for="fCategory">หมวดหมู่งานซ่อม <span class="req">*</span></label>
-                <select id="fCategory" required></select>
+              <div class="section-box-body">
+                <div class="form-grid">
+                  <div class="form-group full hidden" id="guestReporterGroup">
+                    <label for="fReporterName">ชื่อ-นามสกุลผู้แจ้ง <span class="req">*</span></label>
+                    <input type="text" id="fReporterName" placeholder="เช่น คุณสมชาย ใจดี">
+                  </div>
+                  <div class="form-group">
+                    <label for="fDepartment">แผนกที่แจ้งซ่อม <span class="req">*</span></label>
+                    <select id="fDepartment" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="fContactPhone">เบอร์ติดต่อกลับ <span class="req">*</span></label>
+                    <input type="tel" id="fContactPhone" required placeholder="เช่น 1204 หรือ 08x-xxx-xxxx">
+                  </div>
+                  <div class="form-group">
+                    <label for="fLocation">สถานที่ตั้ง (อาคาร / ชั้น / ห้อง) <span class="req">*</span></label>
+                    <input type="text" id="fLocation" list="locationSuggestions" required placeholder="เช่น อาคาร A ชั้น 3 ห้องการเงิน">
+                    <datalist id="locationSuggestions"></datalist>
+                  </div>
+                  <div class="form-group">
+                    <label for="fAssetId">รหัสครุภัณฑ์ / Serial Number (ถ้ามี)</label>
+                    <input type="text" id="fAssetId" placeholder="เช่น PC-FIN-014">
+                  </div>
+                </div>
               </div>
-              <div class="form-group">
-                <label for="fPriority">ระดับความสำคัญ <span class="req">*</span></label>
-                <select id="fPriority" required>
-                  <option value="Medium">ปกติ</option>
-                  <option value="Low">ไม่เร่งด่วน</option>
-                  <option value="High">เร่งด่วน</option>
-                  <option value="Critical">ฉุกเฉิน / ระบบหยุดชะงัก</option>
-                </select>
+            </div>
+
+            <!-- Section 2: Issue & Priority -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">2</span>รายละเอียดปัญหาและระดับความสำคัญ</span>
               </div>
-              <div class="form-group">
-                <label for="fDepartment">แผนกที่แจ้งซ่อม <span class="req">*</span></label>
-                <select id="fDepartment" required></select>
+              <div class="section-box-body">
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label for="fCategory">หมวดหมู่งานซ่อม <span class="req">*</span></label>
+                    <select id="fCategory" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="fPriority">ระดับความสำคัญ <span class="req">*</span></label>
+                    <select id="fPriority" required>
+                      <option value="Medium">ปกติ</option>
+                      <option value="Low">ไม่เร่งด่วน</option>
+                      <option value="High">เร่งด่วน</option>
+                      <option value="Critical">ฉุกเฉิน / ระบบหยุดชะงัก</option>
+                    </select>
+                  </div>
+                  <div class="form-group full">
+                    <label for="fDescription">รายละเอียดปัญหา / อาการที่พบ <span class="req">*</span></label>
+                    <textarea id="fDescription" required placeholder="อธิบายอาการเสีย รหัส error หรือช่วงเวลาที่เริ่มพบปัญหา..."></textarea>
+                  </div>
+                </div>
               </div>
-              <div class="form-group">
-                <label for="fContactPhone">เบอร์ติดต่อกลับ <span class="req">*</span></label>
-                <input type="tel" id="fContactPhone" required placeholder="เช่น 1204 หรือ 08x-xxx-xxxx">
+            </div>
+
+            <!-- Section 3: Images -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">3</span>รูปภาพประกอบก่อนซ่อม (ไม่บังคับ)</span>
+                <span class="tm-section-count">สูงสุด 5 รูป</span>
               </div>
-              <div class="form-group">
-                <label for="fLocation">สถานที่ตั้ง (อาคาร / ชั้น / ห้อง) <span class="req">*</span></label>
-                <input type="text" id="fLocation" list="locationSuggestions" required placeholder="เช่น อาคาร A ชั้น 3 ห้องการเงิน">
-                <datalist id="locationSuggestions"></datalist>
-              </div>
-              <div class="form-group">
-                <label for="fAssetId">รหัสครุภัณฑ์ / Serial Number (ถ้ามี)</label>
-                <input type="text" id="fAssetId" placeholder="เช่น PC-FIN-014">
-              </div>
-              <div class="form-group full">
-                <label for="fDescription">รายละเอียดปัญหา / อาการที่พบ <span class="req">*</span></label>
-                <textarea id="fDescription" required placeholder="อธิบายอาการเสีย รหัส error หรือช่วงเวลาที่เริ่มพบปัญหา..."></textarea>
-              </div>
-              <div class="form-group full">
-                <label>รูปภาพประกอบก่อนซ่อม (สูงสุด 5 รูป — ย่อขนาดอัตโนมัติ เก็บใน Private Storage + Signed URLs ปลอดภัย PDPA)</label>
+              <div class="section-box-body">
                 <div class="upload-zone">
                   <input type="file" id="fBeforeImages" accept="image/jpeg,image/png,image/webp" multiple>
                   <div style="font-size:12px;color:var(--ink-soft);margin-top:6px;">
-                    รองรับ JPG, PNG, WebP (โปรดหลีกเลี่ยงการถ่ายติดรหัสผ่านหรือข้อมูลส่วนบุคคล)
+                    รองรับ JPG, PNG, WebP — ย่อขนาดอัตโนมัติ (โปรดหลีกเลี่ยงการถ่ายติดรหัสผ่านหรือข้อมูลส่วนบุคคล)
                   </div>
                   <div id="createThumbGrid" class="thumb-grid"></div>
                 </div>
               </div>
             </div>
-            <div class="form-actions-end">
+
+            <div class="form-actions-end" style="margin-top:2px;">
               <button type="button" id="btnCancelCreate" class="btn btn-secondary">ยกเลิก</button>
               <button type="submit" id="btnSubmitTicket" class="btn btn-primary">ส่งใบแจ้งซ่อม</button>
             </div>
@@ -379,41 +431,56 @@
 
   <!-- PROFILE & ACCOUNT LINKING MODAL -->
   <div id="profileModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:540px;">
+    <div class="modal" style="max-width:560px;">
       <div class="modal-head">
         <h3 class="panel-title">โปรไฟล์และเชื่อมต่อแจ้งเตือน LINE / Telegram</h3>
         <button id="btnCloseProfileModal" class="btn btn-secondary btn-sm">ปิด</button>
       </div>
-      <div class="modal-body">
-        <div class="form-grid" style="margin-bottom:14px;">
-          <div class="form-group">
-            <label for="profPhone">เบอร์ติดต่อ</label>
-            <input type="tel" id="profPhone">
+      <div class="modal-body modal-body-tinted">
+        <section class="tm-section">
+          <div class="tm-section-head">
+            <h4 class="tm-section-title"><span class="tm-section-dot"></span>ข้อมูลส่วนตัวและช่องทางแจ้งเตือน</h4>
           </div>
-          <div class="form-group">
-            <label for="profDept">แผนก</label>
-            <input type="text" id="profDept">
+          <div class="tm-section-body">
+            <div class="form-grid" style="margin-bottom:14px;">
+              <div class="form-group">
+                <label for="profPhone">เบอร์ติดต่อ</label>
+                <input type="tel" id="profPhone">
+              </div>
+              <div class="form-group">
+                <label for="profDept">แผนก</label>
+                <input type="text" id="profDept">
+              </div>
+              <div class="form-group">
+                <label for="profLineId">LINE User ID</label>
+                <input type="text" id="profLineId" placeholder="ยังไม่ได้เชื่อมต่อ">
+              </div>
+              <div class="form-group">
+                <label for="profTgId">Telegram Chat ID</label>
+                <input type="text" id="profTgId" placeholder="ยังไม่ได้เชื่อมต่อ">
+              </div>
+            </div>
+            <div class="form-actions-end" style="margin-top:0;">
+              <button id="btnSaveProfile" class="btn btn-primary btn-sm">บันทึกโปรไฟล์</button>
+            </div>
           </div>
-          <div class="form-group">
-            <label for="profLineId">LINE User ID</label>
-            <input type="text" id="profLineId" placeholder="ยังไม่ได้เชื่อมต่อ">
+        </section>
+
+        <section class="tm-section tm-section-action">
+          <div class="tm-section-head">
+            <h4 class="tm-section-title"><span class="tm-section-dot"></span>ผูกบัญชีอัตโนมัติด้วยรหัสเชื่อมต่อ (LINK Code)</h4>
           </div>
-          <div class="form-group">
-            <label for="profTgId">Telegram Chat ID</label>
-            <input type="text" id="profTgId" placeholder="ยังไม่ได้เชื่อมต่อ">
+          <div class="tm-section-body">
+            <p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 10px;">
+              กดสร้างรหัส 15 นาที แล้วส่งข้อความรหัสนี้เข้าแชท <b>LINE Official Account</b> หรือ <b>Telegram Bot</b> ของระบบเพื่อรับแจ้งเตือนอัตโนมัติ
+            </p>
+            <button id="btnGenLinkCode" class="btn btn-secondary btn-sm">สร้างรหัสเชื่อมต่อใหม่</button>
+            <div id="linkCodeBox" class="hidden" style="margin-top:10px;padding:12px;background:var(--primary-soft);border:1px dashed #93c5fd;border-radius:8px;text-align:center;">
+              <div style="font-size:12px;color:var(--ink-muted);">คัดลอกรหัสนี้ส่งในแชท LINE OA หรือ Telegram Bot</div>
+              <div id="linkCodeText" style="font-size:22px;font-weight:700;letter-spacing:3px;color:var(--primary);margin:4px 0;"></div>
+            </div>
           </div>
-        </div>
-        <button id="btnSaveProfile" class="btn btn-primary btn-sm">บันทึกโปรไฟล์</button>
-        <hr class="section-divider">
-        <h4 style="margin:0 0 6px;">ผูกบัญชีอัตโนมัติด้วยรหัสเชื่อมต่อ (LINK Code)</h4>
-        <p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 10px;">
-          กดสร้างรหัส 15 นาที แล้วส่งข้อความรหัสนี้เข้าแชท <b>LINE Official Account</b> หรือ <b>Telegram Bot</b> ของระบบเพื่อรับแจ้งเตือนอัตโนมัติ
-        </p>
-        <button id="btnGenLinkCode" class="btn btn-secondary btn-sm">สร้างรหัสเชื่อมต่อใหม่</button>
-        <div id="linkCodeBox" class="hidden" style="margin-top:10px;padding:12px;background:var(--primary-soft);border-radius:8px;text-align:center;">
-          <div style="font-size:12px;color:var(--ink-muted);">คัดลอกรหัสนี้ส่งในแชท LINE OA หรือ Telegram Bot</div>
-          <div id="linkCodeText" style="font-size:22px;font-weight:700;letter-spacing:3px;color:var(--primary);margin:4px 0;"></div>
-        </div>
+        </section>
       </div>
     </div>
   </div>

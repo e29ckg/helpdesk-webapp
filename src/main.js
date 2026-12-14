@@ -447,6 +447,8 @@ async function loadTickets(silent = false, light = false) {
 
 function renderTicketList() {
   const el = $('ticketList');
+  const countEl = $('ticketCountBadge');
+  if (countEl) countEl.textContent = `${STATE.tickets.length} รายการ`;
   if (STATE.tickets.length === 0) {
     el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--ink-soft);">ไม่พบรายการใบแจ้งซ่อมตามเงื่อนไขที่เลือก</div>';
     return;
