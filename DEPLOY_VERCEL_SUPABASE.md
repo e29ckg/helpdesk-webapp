@@ -103,11 +103,32 @@ WHERE user_id = 'USR-001';
    ```
 3. นำ **Client ID** และ **Client Secret** ไปกรอกที่ **Supabase → Authentication → Providers → Google** แล้วเปิดใช้งาน (Enable)
 
+### 3.4 LINE Login *(ทางเลือก — รองรับ Supabase Free Tier)*
+ระบบใช้ Edge Function `supabase/functions/line-auth` เพื่อเชื่อม LINE Login v2.1 เข้ากับ Supabase Auth โดยตรง:
+
+1. เข้าสู่ https://developers.line.biz/console/ แล้วสร้าง **LINE Login Channel** (App type: **Web app**)
+2. ในแท็บ **LINE Login → Callback URL** ให้เพิ่ม:
+   ```text
+   https://helpdesk-webapp.vercel.app/auth/line/callback
+   ```
+   *(และเพิ่ม `http://localhost:5173/auth/line/callback` หากต้องการทดสอบบนเครื่อง)*
+3. *(แนะนำ)* ในแท็บ **Basic settings → OpenID Connect → Email address permission** กดขอสิทธิ์อ่านอีเมล เพื่อให้ระบบจับคู่กับอีเมลในตาราง `public.users` และผูก `line_user_id` ให้อัตโนมัติ (หากไม่ได้เปิดสิทธิ์อีเมล ผู้ใช้สามารถล็อกอินด้วย Google/Email เพื่อผูกบัญชี LINE ในหน้าโปรไฟล์ก่อน 1 ครั้ง หรือให้ Admin ใส่ `LINE User ID` ให้ จากนั้นจะล็อกอินด้วย LINE ได้ทันที)
+4. ตั้งค่า Secrets และ Deploy Edge Function `line-auth`:
+   ```bash
+   npx supabase secrets set \
+     LINE_LOGIN_CHANNEL_ID="Channel ID จาก LINE Developers" \
+     LINE_LOGIN_CHANNEL_SECRET="Channel Secret จาก LINE Developers"
+
+   npx supabase functions deploy line-auth --no-verify-jwt
+   ```
+5. ใน LINE Developers Console อย่าลืมสลับสถานะ Channel จาก **Developing** เป็น **Published** เพื่อให้บุคคลอื่นใช้งานได้ด้วยครับ
+
 ---
 
 ## ขั้นตอนที่ 4: Deploy Supabase Edge Functions *(สำหรับแจ้งเตือน & SLA Cron)*
 
-โปรเจคมี Edge Functions 3 ตัวอยู่ในโฟลเดอร์ `supabase/functions/`:
+โปรเจคมี Edge Functions 4 ตัวอยู่ในโฟลเดอร์ `supabase/functions/`:
+- `line-auth` — จัดการ LINE Login v2.1 และออก Supabase Auth Session
 - `notify-dispatch` — ส่งแจ้งเตือนผ่าน Telegram, LINE Flex Message และ Email (Resend)
 - `sla-cron` — ตรวจใบงานใกล้ครบ/เกิน SLA 24/7 และปิดงาน `Resolved` อัตโนมัติเมื่อครบกำหนด
 - `messaging-webhook` — รับ Webhook จาก LINE OA / Telegram Bot เพื่อผูกบัญชีด้วยรหัส `LINK-XXXXXX`
@@ -135,9 +156,10 @@ npx supabase secrets set \
   RESEND_FROM_EMAIL="Helpdesk <noreply@yourdomain.com>"
 ```
 
-### 4.3 Deploy Edge Functions ทั้ง 3 ตัว
+### 4.3 Deploy Edge Functions ทั้ง 4 ตัว
 
 ```bash
+npx supabase functions deploy line-auth --no-verify-jwt
 npx supabase functions deploy notify-dispatch --no-verify-jwt
 npx supabase functions deploy sla-cron --no-verify-jwt
 npx supabase functions deploy messaging-webhook --no-verify-jwt

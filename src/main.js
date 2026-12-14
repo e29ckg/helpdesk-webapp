@@ -4,6 +4,8 @@ import {
   supabase,
   loginDemoRole,
   loginWithGoogle,
+  loginWithLine,
+  completeLineLoginCallback,
   requestEmailOtp,
   verifyEmailOtp,
   logout,
@@ -163,6 +165,30 @@ function checkOAuthUrlError() {
   }
 }
 
+async function handleLineOAuthCallbackIfPresent() {
+  if (window.location.pathname !== '/auth/line/callback') return;
+  const qs = new URLSearchParams(window.location.search);
+  const code = (qs.get('code') || '').trim();
+  const state = (qs.get('state') || '').trim();
+  const errDesc = qs.get('error_description') || qs.get('error') || '';
+
+  // Clean callback URL immediately so refreshing won't reuse a spent code
+  window.history.replaceState({}, '', '/');
+
+  if (errDesc) {
+    showToast(`ยกเลิกหรือเข้าสู่ระบบด้วย LINE ไม่สำเร็จ: ${errDesc}`, 'error');
+    return;
+  }
+  if (!code || !state) return;
+
+  try {
+    await runWithLoading(() => completeLineLoginCallback(code, state));
+    showToast('เข้าสู่ระบบด้วย LINE สำเร็จ', 'success');
+  } catch {
+    // Error toast is already displayed by runWithLoading
+  }
+}
+
 /* ================= BOOTSTRAP & AUTH ================= */
 async function initApp() {
   if (STATE.isInitializing) {
@@ -172,6 +198,7 @@ async function initApp() {
   STATE.isInitializing = true;
   STATE.pendingReinit = false;
 
+  await handleLineOAuthCallbackIfPresent();
   checkOAuthUrlError();
   captureUrlDeepLink();
   if ('serviceWorker' in navigator && !IS_DEMO_MODE) {
@@ -855,6 +882,20 @@ function bindEvents() {
       btn.disabled = false;
     }
   };
+  $('btnLineLogin').onclick = async () => {
+    const btn = $('btnLineLogin');
+    btn.disabled = true;
+    try {
+      cleanAuthUrl();
+      await runWithLoading(() => loginWithLine());
+      if (IS_DEMO_MODE) {
+        btn.disabled = false;
+        initApp();
+      }
+    } catch {
+      btn.disabled = false;
+    }
+  };
   $('btnSendOtp').onclick = async () => {
     const email = $('loginEmail').value.trim();
     if (!email) return showToast('กรุณากรอกอีเมล', 'error');
@@ -894,11 +935,13 @@ function bindEvents() {
       $('otpStep2').classList.add('hidden');
       $('otpStep1').classList.remove('hidden');
       $('btnGoogleLogin').disabled = false;
+      $('btnLineLogin').disabled = false;
       cleanAuthUrl();
       showLoginView();
     }).catch(() => {
       STATE.user = null;
       $('btnGoogleLogin').disabled = false;
+      $('btnLineLogin').disabled = false;
       cleanAuthUrl();
       showLoginView();
     });
@@ -1187,6 +1230,7 @@ function bindEvents() {
           }
           STATE.user = null;
           $('btnGoogleLogin').disabled = false;
+          $('btnLineLogin').disabled = false;
         }, 0);
       }
     });

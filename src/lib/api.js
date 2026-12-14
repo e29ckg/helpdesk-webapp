@@ -259,6 +259,60 @@ export async function loginWithGoogle() {
   if (error) throw error;
 }
 
+function getLineCallbackUrl() {
+  return `${window.location.origin}/auth/line/callback`;
+}
+
+async function callLineAuthEdge(body) {
+  const resp = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/line-auth`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+    },
+    body: JSON.stringify(body)
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `เข้าสู่ระบบด้วย LINE ไม่สำเร็จ (HTTP ${resp.status})`);
+  }
+  return data;
+}
+
+export async function loginWithLine() {
+  if (IS_DEMO_MODE) return loginDemoRole('Admin');
+  const data = await callLineAuthEdge({
+    action: 'authorize',
+    redirect_uri: getLineCallbackUrl()
+  });
+  if (!data?.url) throw new Error('ไม่สามารถสร้างลิงก์เข้าสู่ระบบ LINE ได้');
+  if (data.state) sessionStorage.setItem('HD_LINE_OAUTH_STATE', data.state);
+  window.location.assign(data.url);
+}
+
+export async function completeLineLoginCallback(code, state) {
+  if (IS_DEMO_MODE) return loginDemoRole('Admin');
+  const savedState = sessionStorage.getItem('HD_LINE_OAUTH_STATE');
+  sessionStorage.removeItem('HD_LINE_OAUTH_STATE');
+  if (savedState && state !== savedState) {
+    throw new Error('รหัสยืนยันความปลอดภัย (state) ไม่ตรงกัน กรุณาลองเข้าสู่ระบบด้วย LINE ใหม่อีกครั้ง');
+  }
+  const data = await callLineAuthEdge({
+    action: 'callback',
+    code,
+    state,
+    redirect_uri: getLineCallbackUrl()
+  });
+  if (!data?.token_hash) throw new Error('ไม่ได้รับโทเค็นสำหรับสร้างเซสชัน');
+  const { error } = await supabase.auth.verifyOtp({
+    token_hash: data.token_hash,
+    type: data.verification_type || 'magiclink'
+  });
+  if (error) throw error;
+  return true;
+}
+
 export async function requestEmailOtp(email) {
   if (IS_DEMO_MODE) {
     return { message: `โหมดทดลอง: กรอกรหัส 123456 เพื่อเข้าสู่ระบบด้วย ${email}` };
