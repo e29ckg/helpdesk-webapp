@@ -6,8 +6,6 @@ import {
   loginWithGoogle,
   loginWithLine,
   completeLineLoginCallback,
-  requestEmailOtp,
-  verifyEmailOtp,
   logout,
   getBootstrap,
   getSignedImageUrl,
@@ -1049,21 +1047,6 @@ function bindEvents() {
       showToast(err?.message || String(err), 'error');
     }
   };
-  $('btnSendOtp').onclick = async () => {
-    const email = $('loginEmail').value.trim();
-    if (!email) return showToast('กรุณากรอกอีเมล', 'error');
-    const res = await runWithLoading(() => requestEmailOtp(email), 'กำลังส่งรหัส OTP ทางอีเมล...');
-    showToast(res.message, 'success');
-    $('otpTargetEmail').textContent = email;
-    $('otpStep1').classList.add('hidden');
-    $('otpStep2').classList.remove('hidden');
-  };
-  $('btnResetOtp').onclick = () => { $('otpStep2').classList.add('hidden'); $('otpStep1').classList.remove('hidden'); };
-  $('btnVerifyOtp').onclick = async () => {
-    await runWithLoading(() => verifyEmailOtp($('loginEmail').value.trim(), $('loginOtp').value.trim()), 'กำลังตรวจสอบรหัส OTP...');
-    showToast('เข้าสู่ระบบสำเร็จ', 'success');
-    initApp();
-  };
   document.querySelectorAll('[data-demo-role]').forEach((btn) => {
     btn.onclick = async () => { await loginDemoRole(btn.dataset.demoRole); initApp(); };
   });
@@ -1085,8 +1068,6 @@ function bindEvents() {
       await logout();
       STATE.user = null;
       STATE.tickets = [];
-      $('otpStep2').classList.add('hidden');
-      $('otpStep1').classList.remove('hidden');
       $('btnGoogleLogin').disabled = false;
       $('btnLineLogin').disabled = false;
       cleanAuthUrl();
