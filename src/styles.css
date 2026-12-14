@@ -265,6 +265,8 @@ textarea { resize: vertical; min-height: 92px; }
 .btn-line:hover:not(:disabled) { background: #05b34c; }
 .btn-warning { background: #d97706; color: #fff; }
 .btn-danger { background: var(--danger); color: #fff; }
+.btn-danger-outline { background: #fff; color: var(--danger); border-color: #fca5a5; }
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
 .btn-sm { padding: 5px 10px; font-size: 12.5px; }
 
 /* Login Card */
@@ -507,10 +509,174 @@ table.data-table input[type="text"] { min-width: 170px; }
 .modal-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .modal-head-info { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .modal-body { padding: 18px; max-height: 82vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#ticketModalBody {
+  background: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 
-.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; font-size: 13px; margin-bottom: 14px; }
-.detail-label { font-size: 11.5px; color: var(--ink-soft); }
+/* Ticket Detail Modal Sections */
+.tm-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.tm-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.tm-section-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tm-section-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+.tm-section-action .tm-section-head {
+  background: #eff6ff;
+  border-bottom-color: #bfdbfe;
+}
+.tm-section-action .tm-section-title { color: var(--primary); }
+.tm-section-action .tm-section-dot { background: #2563eb; }
+
+.tm-section-admin .tm-section-head {
+  background: #fffbeb;
+  border-bottom-color: #fde68a;
+}
+.tm-section-admin .tm-section-title { color: #92400e; }
+.tm-section-admin .tm-section-dot { background: #d97706; }
+
+.tm-section-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.tm-section-body { padding: 14px; }
+
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 13px; margin-bottom: 12px; }
+.tm-info-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 11px;
+}
+.detail-label { font-size: 11.5px; color: var(--ink-soft); margin-bottom: 2px; }
 .detail-val { font-weight: 500; color: var(--ink); word-break: break-word; }
+
+.tm-desc-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.tm-resolve-box {
+  background: var(--success-soft);
+  border: 1px solid #bbf7d0;
+  border-left: 4px solid var(--success);
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.tm-rating-box {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.tm-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.tm-admin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 180px) auto;
+  gap: 10px;
+  align-items: end;
+}
+.tm-empty {
+  text-align: center;
+  padding: 14px 10px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+}
+
+/* Vertical Audit Log Timeline */
+.tm-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 18px;
+}
+.tm-timeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--border);
+}
+.tm-timeline-item {
+  position: relative;
+  font-size: 12.5px;
+  padding: 8px 11px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.tm-timeline-item::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 12px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #bfdbfe;
+}
+.tm-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 3px;
+}
+.tm-timeline-time { font-size: 11.5px; color: var(--ink-soft); }
+.tm-timeline-remark { color: var(--ink-muted); margin-top: 2px; word-break: break-word; }
+
 .section-divider { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 
 .comment-item { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-subtle); margin-bottom: 8px; word-break: break-word; }
@@ -712,7 +878,11 @@ table.data-table input[type="text"] { min-width: 170px; }
   .modal-backdrop { padding: 10px 8px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .modal { border-radius: 12px; }
   .modal-head { padding: 12px 14px; align-items: flex-start; }
-  .modal-body { padding: 14px; max-height: 84dvh; }
+  .modal-body { padding: 12px; max-height: 84dvh; }
+  .tm-section-body { padding: 12px; }
+  .tm-admin-grid { grid-template-columns: 1fr; }
+  .tm-admin-grid .btn { width: 100%; }
+  .tm-action-row .btn { flex: 1 1 auto; }
 
   /* Toast */
   .toast {

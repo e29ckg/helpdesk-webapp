@@ -573,6 +573,14 @@ async function openTicketDetail(ticketId) {
   loadPrivateGalleries(detail.ticket);
 }
 
+const ACTION_TYPE_LABELS = {
+  Created: 'สร้างใบงาน',
+  'Status Update': 'อัปเดตสถานะ',
+  Reassigned: 'มอบหมาย/ปรับความสำคัญ',
+  Reopened: 'เปิดงานใหม่',
+  Closed: 'ปิดงาน'
+};
+
 function renderTicketModal(detail) {
   const t = detail.ticket;
   const u = STATE.user;
@@ -586,59 +594,87 @@ function renderTicketModal(detail) {
   $('mdSlaBadge').textContent = t.sla?.label || '-';
   $('mdSlaBadge').className = `badge sla-${t.sla?.state || 'NA'}`;
 
-  let actionsHtml = '';
+  // Section 2: Workflow Actions
+  let quickBtns = '';
   if ((isTech || isAdmin) && ['New', 'Pending', 'Reopened'].includes(t.status)) {
-    actionsHtml += `<button class="btn btn-primary btn-sm" data-quick-status="In Progress" data-tid="${esc(t.ticket_id)}">กดรับงาน / ดำเนินการต่อ</button> `;
+    quickBtns += `<button class="btn btn-primary btn-sm" data-quick-status="In Progress" data-tid="${esc(t.ticket_id)}">กดรับงาน / ดำเนินการต่อ</button>`;
   }
+  const canCancel = (t.status === 'New' && (isReporter || isAdmin)) || (isAdmin && ['In Progress', 'Pending'].includes(t.status));
+  if (canCancel && t.status !== 'In Progress') {
+    quickBtns += `<button class="btn btn-danger-outline btn-sm" id="btnSubmitCancel" data-tid="${esc(t.ticket_id)}">ยกเลิกใบแจ้งซ่อม</button>`;
+  }
+
+  let actionsInner = quickBtns ? `<div class="tm-action-row">${quickBtns}</div>` : '';
+
   if ((isTech || isAdmin) && t.status === 'In Progress') {
-    actionsHtml += `
-      <div style="margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-subtle);">
-        <div style="font-weight:600;margin-bottom:8px;">ดำเนินการใบงาน (Technician Actions)</div>
-        <div class="form-group" style="margin-bottom:8px;">
-          <label>เหตุผลพักงาน (Pending) หรือสรุปการแก้ไขเมื่อปิดงานซ่อม (Resolved)</label>
-          <textarea id="actNotes" placeholder="กรอกรายละเอียดการแก้ไข หรือเหตุผลที่รออะไหล่/รอข้อมูล..."></textarea>
-        </div>
-        <div class="form-group" style="margin-bottom:10px;">
-          <label>รูปภาพหลักฐานหลังซ่อมเสร็จ (บังคับอย่างน้อย 1 รูปเมื่อกดซ่อมเสร็จ)</label>
-          <input type="file" id="fAfterImages" accept="image/jpeg,image/png,image/webp" multiple>
-          <div id="resolveThumbGrid" class="thumb-grid"></div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-warning btn-sm" id="btnSubmitPending" data-tid="${esc(t.ticket_id)}">พักงาน (Pending)</button>
-          <button class="btn btn-success btn-sm" id="btnSubmitResolve" data-tid="${esc(t.ticket_id)}">ซ่อมเสร็จสิ้น (Resolved)</button>
-        </div>
+    actionsInner += `
+      <div class="form-group" style="margin-bottom:10px;">
+        <label for="actNotes">เหตุผลพักงาน หรือสรุปการแก้ไขเมื่อซ่อมเสร็จ</label>
+        <textarea id="actNotes" placeholder="กรอกรายละเอียดการแก้ไข หรือเหตุผลที่รออะไหล่/รอข้อมูล..."></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label for="fAfterImages">รูปภาพหลักฐานหลังซ่อมเสร็จ (บังคับอย่างน้อย 1 รูปเมื่อกดซ่อมเสร็จ)</label>
+        <input type="file" id="fAfterImages" accept="image/jpeg,image/png,image/webp" multiple>
+        <div id="resolveThumbGrid" class="thumb-grid"></div>
+      </div>
+      <div class="tm-action-row">
+        <button class="btn btn-warning btn-sm" id="btnSubmitPending" data-tid="${esc(t.ticket_id)}">พักงานชั่วคราว</button>
+        <button class="btn btn-success btn-sm" id="btnSubmitResolve" data-tid="${esc(t.ticket_id)}">ซ่อมเสร็จสิ้น (รอตรวจรับ)</button>
+        ${canCancel ? `<button class="btn btn-danger-outline btn-sm" id="btnSubmitCancel" data-tid="${esc(t.ticket_id)}">ยกเลิกใบแจ้งซ่อม</button>` : ''}
       </div>`;
   }
+
   if ((isReporter || isAdmin) && t.status === 'Resolved') {
-    actionsHtml += `
-      <div style="margin-top:10px;padding:12px;border:1px solid #bbf7d0;border-radius:8px;background:var(--success-soft);">
+    actionsInner += `
+      <div style="margin-top:${actionsInner ? '10px' : '0'};padding:12px;border:1px solid #bbf7d0;border-radius:8px;background:var(--success-soft);">
         <div style="font-weight:600;color:var(--success);margin-bottom:6px;">ตรวจรับงานซ่อมและประเมินความพึงพอใจ</div>
         <div class="stars" id="ratingStars">${[1, 2, 3, 4, 5].map((n) => `<span class="star on" data-star="${n}">★</span>`).join('')}</div>
-        <div class="form-group" style="margin:8px 0;">
+        <div class="form-group" style="margin:8px 0 10px;">
           <input type="text" id="closeFeedback" placeholder="ข้อเสนอแนะเพิ่มเติม (หรือระบุเหตุผลหากต้องการเปิดงานใหม่)">
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-success btn-sm" id="btnSubmitClose" data-tid="${esc(t.ticket_id)}">ยืนยันปิดงาน (Closed)</button>
-          <button class="btn btn-danger btn-sm" id="btnSubmitReopen" data-tid="${esc(t.ticket_id)}">อาการเดิมยังไม่หาย (Reopen)</button>
+        <div class="tm-action-row">
+          <button class="btn btn-success btn-sm" id="btnSubmitClose" data-tid="${esc(t.ticket_id)}">ยืนยันปิดงาน</button>
+          <button class="btn btn-danger btn-sm" id="btnSubmitReopen" data-tid="${esc(t.ticket_id)}">อาการเดิมยังไม่หาย (เปิดใหม่)</button>
         </div>
       </div>`;
   }
-  if ((t.status === 'New' && (isReporter || isAdmin)) || (isAdmin && ['In Progress', 'Pending'].includes(t.status))) {
-    actionsHtml += `<div style="margin-top:8px;"><button class="btn btn-secondary btn-sm" id="btnSubmitCancel" data-tid="${esc(t.ticket_id)}">ยกเลิกใบแจ้งซ่อม</button></div>`;
-  }
 
-  let adminBox = '';
+  const actionsSectionHtml = actionsInner ? `
+    <section class="tm-section tm-section-action">
+      <div class="tm-section-head">
+        <h4 class="tm-section-title"><span class="tm-section-dot"></span>การดำเนินการใบงาน</h4>
+      </div>
+      <div class="tm-section-body">${actionsInner}</div>
+    </section>` : '';
+
+  // Section 3: Admin Reassignment
+  let adminSectionHtml = '';
   if (isAdmin && !['Closed', 'Cancelled'].includes(t.status)) {
     const techOpts = (STATE.bootstrap.technicians || []).map((tech) => `<option value="${esc(tech.user_id)}"${tech.user_id === t.assigned_tech_id ? ' selected' : ''}>${esc(tech.full_name)}</option>`).join('');
-    adminBox = `
-      <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-        <div style="flex:1 1 160px;"><label>โอนงานให้ช่าง (Admin)</label><select id="admReassignTech">${techOpts}</select></div>
-        <div style="flex:1 1 120px;"><label>ปรับความสำคัญ</label><select id="admReassignPrio">${['Low', 'Medium', 'High', 'Critical'].map((p) => `<option value="${p}"${p === t.priority ? ' selected' : ''}>${esc(priorityLabel(p))}</option>`).join('')}</select></div>
-        <button class="btn btn-secondary btn-sm" id="btnSubmitReassign" data-tid="${esc(t.ticket_id)}">บันทึกการมอบหมาย</button>
-      </div>`;
+    adminSectionHtml = `
+      <section class="tm-section tm-section-admin">
+        <div class="tm-section-head">
+          <h4 class="tm-section-title"><span class="tm-section-dot"></span>การมอบหมายงานและปรับระดับความสำคัญ (Admin)</h4>
+        </div>
+        <div class="tm-section-body">
+          <div class="tm-admin-grid">
+            <div class="form-group">
+              <label for="admReassignTech">โอนงานให้ช่าง</label>
+              <select id="admReassignTech">${techOpts}</select>
+            </div>
+            <div class="form-group">
+              <label for="admReassignPrio">ปรับระดับความสำคัญ</label>
+              <select id="admReassignPrio">${['Low', 'Medium', 'High', 'Critical'].map((p) => `<option value="${p}"${p === t.priority ? ' selected' : ''}>${esc(priorityLabel(p))}</option>`).join('')}</select>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btnSubmitReassign" data-tid="${esc(t.ticket_id)}">บันทึกการมอบหมาย</button>
+          </div>
+        </div>
+      </section>`;
   }
 
-  const commentsHtml = (detail.comments || []).map((c) => `
+  // Section 4: Comments
+  const comments = detail.comments || [];
+  const commentsHtml = comments.map((c) => `
     <div class="comment-item${c.is_internal ? ' internal' : ''}">
       <div class="comment-head">
         <span><b>${esc(c.author_name)}</b> (${esc(c.author_role)})${c.is_internal ? ' — <i>บันทึกภายในทีมช่าง</i>' : ''}</span>
@@ -646,47 +682,87 @@ function renderTicketModal(detail) {
       </div>
       <div>${esc(c.message)}</div>
     </div>
-  `).join('') || '<div style="font-size:12.5px;color:var(--ink-soft);">ยังไม่มีข้อความโต้ตอบ</div>';
+  `).join('') || '<div class="tm-empty">ยังไม่มีข้อความโต้ตอบในใบงานนี้</div>';
 
-  const logsHtml = (detail.logs || []).map((l) => `
-    <div style="font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);">
-      <b>${esc(formatBangkokDateTime(l.timestamp))}</b> • ${esc(l.action_by_name)} • <b>${esc(l.action_type)}</b>
-      ${l.new_status ? `(${esc(l.old_status ? statusLabel(l.old_status) : '-')} → ${esc(statusLabel(l.new_status))})` : ''}${l.remark ? ` — ${esc(l.remark)}` : ''}
-    </div>
-  `).join('');
+  // Section 5: Audit Log Timeline
+  const logs = detail.logs || [];
+  const logsHtml = logs.length > 0
+    ? `<div class="tm-timeline">${logs.map((l) => `
+        <div class="tm-timeline-item">
+          <div class="tm-timeline-head">
+            <span>
+              <b>${esc(ACTION_TYPE_LABELS[l.action_type] || l.action_type)}</b>
+              ${l.new_status ? ` <span class="badge ${statusClass(l.new_status)}" style="margin-left:4px;">${esc(l.old_status ? `${statusLabel(l.old_status)} → ` : '')}${esc(statusLabel(l.new_status))}</span>` : ''}
+            </span>
+            <span class="tm-timeline-time">${esc(formatBangkokDateTime(l.timestamp))}</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-soft);">โดย: <b style="color:var(--ink);">${esc(l.action_by_name)}</b></div>
+          ${l.remark ? `<div class="tm-timeline-remark">${esc(l.remark)}</div>` : ''}
+        </div>
+      `).join('')}</div>`
+    : '<div class="tm-empty">ยังไม่มีประวัติการดำเนินการ</div>';
 
   $('ticketModalBody').innerHTML = `
-    <div class="detail-grid">
-      <div><div class="detail-label">ผู้แจ้งซ่อม</div><div class="detail-val">${esc(t.reporter_name)} (${esc(t.department)})</div></div>
-      <div><div class="detail-label">เบอร์ติดต่อ</div><div class="detail-val">${esc(t.contact_phone || '-')}</div></div>
-      <div><div class="detail-label">หมวดหมู่ / ความสำคัญ</div><div class="detail-val">${esc(t.issue_category)} • <span class="badge pr-${esc(t.priority)}">${esc(priorityLabel(t.priority))}</span></div></div>
-      <div><div class="detail-label">สถานที่ / ครุภัณฑ์</div><div class="detail-val">${esc(t.location || '-')}${t.asset_id ? ` (${esc(t.asset_id)})` : ''}</div></div>
-      <div><div class="detail-label">ช่างผู้รับผิดชอบ</div><div class="detail-val">${esc(t.assigned_tech_name)}</div></div>
-      <div><div class="detail-label">กำหนดเสร็จตาม SLA (24/7)</div><div class="detail-val">${esc(formatBangkokDateTime(t.sla_due_at))}</div></div>
-    </div>
-    <div style="background:var(--surface-subtle);padding:10px 12px;border-radius:8px;margin-bottom:10px;">
-      <div class="detail-label">รายละเอียดปัญหา</div>
-      <div>${esc(t.description)}</div>
-    </div>
-    ${t.resolution_notes ? `<div style="background:var(--success-soft);padding:10px 12px;border-radius:8px;margin-bottom:10px;"><div class="detail-label">สรุปผลการซ่อม</div><div>${esc(t.resolution_notes)}</div></div>` : ''}
-    ${t.rating ? `<div style="font-size:13px;margin-bottom:10px;">คะแนนประเมิน: <b style="color:#d97706;">${'★'.repeat(Number(t.rating))} (${t.rating}/5)</b> ${esc(t.feedback || '')}</div>` : ''}
-    <div id="beforeGalleryWrap"></div>
-    <div id="afterGalleryWrap"></div>
-    ${actionsHtml}
-    ${adminBox}
-    <hr class="section-divider">
-    <h4 style="margin:0 0 8px;">ข้อความโต้ตอบในใบงาน (Comments)</h4>
-    ${commentsHtml}
-    <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-      <textarea id="newCommentText" style="min-height:60px;" placeholder="พิมพ์ข้อความสอบถามหรือแจ้งอัปเดต..."></textarea>
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        ${(isTech || isAdmin) ? '<label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="newCommentInternal"> บันทึกภายในทีมช่างเท่านั้น</label>' : '<span></span>'}
-        <button class="btn btn-primary btn-sm" id="btnSubmitComment" data-tid="${esc(t.ticket_id)}">ส่งข้อความ</button>
+    <!-- 1. Ticket Information -->
+    <section class="tm-section">
+      <div class="tm-section-head">
+        <h4 class="tm-section-title"><span class="tm-section-dot"></span>ข้อมูลใบแจ้งซ่อม</h4>
+        <span class="badge pr-${esc(t.priority)}">${esc(priorityLabel(t.priority))}</span>
       </div>
-    </div>
-    <hr class="section-divider">
-    <h4 style="margin:0 0 6px;">ประวัติการดำเนินการ (Audit Log)</h4>
-    ${logsHtml}
+      <div class="tm-section-body">
+        <div class="detail-grid">
+          <div class="tm-info-item"><div class="detail-label">ผู้แจ้งซ่อม</div><div class="detail-val">${esc(t.reporter_name)} (${esc(t.department || '-')})</div></div>
+          <div class="tm-info-item"><div class="detail-label">เบอร์ติดต่อกลับ</div><div class="detail-val">${esc(t.contact_phone || '-')}</div></div>
+          <div class="tm-info-item"><div class="detail-label">หมวดหมู่งานซ่อม</div><div class="detail-val">${esc(t.issue_category)}</div></div>
+          <div class="tm-info-item"><div class="detail-label">สถานที่ / รหัสครุภัณฑ์</div><div class="detail-val">${esc(t.location || '-')}${t.asset_id ? ` (${esc(t.asset_id)})` : ''}</div></div>
+          <div class="tm-info-item"><div class="detail-label">ช่างผู้รับผิดชอบ</div><div class="detail-val">${esc(t.assigned_tech_name)}</div></div>
+          <div class="tm-info-item"><div class="detail-label">กำหนดเสร็จตาม SLA (24/7)</div><div class="detail-val">${esc(formatBangkokDateTime(t.sla_due_at))}</div></div>
+        </div>
+        <div class="tm-desc-box">
+          <div class="detail-label">รายละเอียดปัญหา / อาการที่พบ</div>
+          <div style="font-size:13.5px;color:var(--ink);">${esc(t.description)}</div>
+        </div>
+        ${t.resolution_notes ? `<div class="tm-resolve-box"><div class="detail-label" style="color:var(--success);">สรุปผลการซ่อม</div><div>${esc(t.resolution_notes)}</div></div>` : ''}
+        ${t.rating ? `<div class="tm-rating-box">คะแนนประเมินความพึงพอใจ: <b style="color:#d97706;">${'★'.repeat(Number(t.rating))} (${t.rating}/5)</b>${t.feedback ? ` — ${esc(t.feedback)}` : ''}</div>` : ''}
+        <div id="beforeGalleryWrap"></div>
+        <div id="afterGalleryWrap"></div>
+      </div>
+    </section>
+
+    <!-- 2. Workflow Actions -->
+    ${actionsSectionHtml}
+
+    <!-- 3. Admin Assignment -->
+    ${adminSectionHtml}
+
+    <!-- 4. Comments -->
+    <section class="tm-section">
+      <div class="tm-section-head">
+        <h4 class="tm-section-title"><span class="tm-section-dot"></span>ข้อความโต้ตอบในใบงาน</h4>
+        <span class="tm-section-count">${comments.length} ข้อความ</span>
+      </div>
+      <div class="tm-section-body">
+        ${commentsHtml}
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+          <textarea id="newCommentText" style="min-height:66px;" placeholder="พิมพ์ข้อความสอบถามหรือแจ้งอัปเดต..."></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            ${(isTech || isAdmin) ? '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="newCommentInternal"> บันทึกภายในทีมช่างเท่านั้น</label>' : '<span></span>'}
+            <button class="btn btn-primary btn-sm" id="btnSubmitComment" data-tid="${esc(t.ticket_id)}">ส่งข้อความ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Audit Log Timeline -->
+    <section class="tm-section">
+      <div class="tm-section-head">
+        <h4 class="tm-section-title"><span class="tm-section-dot"></span>ประวัติการดำเนินการ</h4>
+        <span class="tm-section-count">${logs.length} รายการ</span>
+      </div>
+      <div class="tm-section-body">
+        ${logsHtml}
+      </div>
+    </section>
   `;
 
   const afterInput = $('fAfterImages');
