@@ -24,7 +24,8 @@ import {
   adminSaveCategory,
   adminSaveConfig,
   adminResolveError,
-  subscribeTicketsRealtime
+  subscribeTicketsRealtime,
+  unsubscribeRealtime
 } from './lib/api.js';
 import { compressImageFile } from './lib/imageCompressor.js';
 import { drawQrPosterToCanvas, buildLocationQrUrl } from './lib/qr.js';
@@ -38,7 +39,9 @@ const STATE = {
   resolveImages: [],
   ratingValue: 5,
   realtimeChannel: null,
-  searchTimer: null
+  searchTimer: null,
+  isInitializing: false,
+  pendingReinit: false
 };
 
 /* ================= HELPERS ================= */
@@ -135,8 +138,41 @@ function consumePendingDeepLink() {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
+function cleanAuthUrl() {
+  const qs = new URLSearchParams(window.location.search);
+  const hasAuthQuery = qs.has('code') || qs.has('error') || qs.has('error_description') || qs.has('error_code');
+  const hasHash = Boolean(window.location.hash) || window.location.href.endsWith('#');
+  if (hasAuthQuery || hasHash) {
+    qs.delete('code');
+    qs.delete('error');
+    qs.delete('error_description');
+    qs.delete('error_code');
+    const cleanQuery = qs.toString();
+    const cleanUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '');
+    window.history.replaceState({}, '', cleanUrl);
+  }
+}
+
+function checkOAuthUrlError() {
+  const qs = new URLSearchParams(window.location.search);
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const errDesc = qs.get('error_description') || hash.get('error_description') || qs.get('error') || hash.get('error');
+  if (errDesc) {
+    showToast(`เข้าสู่ระบบ SSO ไม่สำเร็จ: ${errDesc}`, 'error');
+    cleanAuthUrl();
+  }
+}
+
 /* ================= BOOTSTRAP & AUTH ================= */
 async function initApp() {
+  if (STATE.isInitializing) {
+    STATE.pendingReinit = true;
+    return;
+  }
+  STATE.isInitializing = true;
+  STATE.pendingReinit = false;
+
+  checkOAuthUrlError();
   captureUrlDeepLink();
   if ('serviceWorker' in navigator && !IS_DEMO_MODE) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -170,6 +206,7 @@ async function initApp() {
     }
 
     STATE.user = data.user;
+    cleanAuthUrl();
     renderAuthenticatedShell(data);
 
     if (!STATE.realtimeChannel) {
@@ -191,7 +228,14 @@ async function initApp() {
       openTicketDetail(dl.ticketId);
     }
   } catch {
+    STATE.user = null;
     showLoginView();
+  } finally {
+    STATE.isInitializing = false;
+    if (STATE.pendingReinit) {
+      STATE.pendingReinit = false;
+      setTimeout(() => initApp(), 0);
+    }
   }
 }
 
@@ -797,7 +841,20 @@ function renderAdminErrors(logs) {
 /* ================= EVENT LISTENERS ================= */
 function bindEvents() {
   // Auth
-  $('btnGoogleLogin').onclick = () => runWithLoading(() => loginWithGoogle()).then(() => { if (IS_DEMO_MODE) initApp(); });
+  $('btnGoogleLogin').onclick = async () => {
+    const btn = $('btnGoogleLogin');
+    btn.disabled = true;
+    try {
+      cleanAuthUrl();
+      await runWithLoading(() => loginWithGoogle());
+      if (IS_DEMO_MODE) {
+        btn.disabled = false;
+        initApp();
+      }
+    } catch {
+      btn.disabled = false;
+    }
+  };
   $('btnSendOtp').onclick = async () => {
     const email = $('loginEmail').value.trim();
     if (!email) return showToast('กรุณากรอกอีเมล', 'error');
@@ -825,7 +882,27 @@ function bindEvents() {
     populateCreateFormOptions(STATE.bootstrap || {}, null);
     setTimeout(() => $('fReporterName').focus(), 100);
   };
-  $('btnLogout').onclick = async () => { await logout(); STATE.user = null; showLoginView(); };
+  $('btnLogout').onclick = async () => {
+    await runWithLoading(async () => {
+      if (STATE.realtimeChannel) {
+        unsubscribeRealtime(STATE.realtimeChannel);
+        STATE.realtimeChannel = null;
+      }
+      await logout();
+      STATE.user = null;
+      STATE.tickets = [];
+      $('otpStep2').classList.add('hidden');
+      $('otpStep1').classList.remove('hidden');
+      $('btnGoogleLogin').disabled = false;
+      cleanAuthUrl();
+      showLoginView();
+    }).catch(() => {
+      STATE.user = null;
+      $('btnGoogleLogin').disabled = false;
+      cleanAuthUrl();
+      showLoginView();
+    });
+  };
 
   // Nav tabs
   document.querySelectorAll('.nav-tab').forEach((btn) => { btn.onclick = () => switchTab(btn.dataset.tab); });
@@ -1097,7 +1174,21 @@ function bindEvents() {
 
   if (supabase) {
     supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN') initApp();
+      if (event === 'SIGNED_IN') {
+        // Defer outside Supabase's internal auth Web Lock to prevent getSession/rpc deadlock
+        setTimeout(() => {
+          if (!STATE.user) initApp();
+        }, 0);
+      } else if (event === 'SIGNED_OUT') {
+        setTimeout(() => {
+          if (STATE.realtimeChannel) {
+            unsubscribeRealtime(STATE.realtimeChannel);
+            STATE.realtimeChannel = null;
+          }
+          STATE.user = null;
+          $('btnGoogleLogin').disabled = false;
+        }, 0);
+      }
     });
   }
 }

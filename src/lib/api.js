@@ -246,9 +246,15 @@ export async function loginDemoRole(role) {
 
 export async function loginWithGoogle() {
   if (IS_DEMO_MODE) return loginDemoRole('Admin');
+  const redirectTo = `${window.location.origin}/`;
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: window.location.href }
+    options: {
+      redirectTo,
+      queryParams: {
+        prompt: 'select_account'
+      }
+    }
   });
   if (error) throw error;
 }
@@ -259,7 +265,7 @@ export async function requestEmailOtp(email) {
   }
   const { error } = await supabase.auth.signInWithOtp({
     email: email.trim().toLowerCase(),
-    options: { emailRedirectTo: window.location.href, shouldCreateUser: true }
+    options: { emailRedirectTo: `${window.location.origin}/`, shouldCreateUser: true }
   });
   if (error) throw error;
   return { message: `ส่งรหัส OTP / ลิงก์เข้าสู่ระบบไปยัง ${email} เรียบร้อยแล้ว` };
@@ -287,7 +293,14 @@ export async function logout() {
     sessionStorage.removeItem('HD_DEMO_ROLE');
     return;
   }
-  await supabase.auth.signOut();
+  try {
+    const { error } = await supabase.auth.signOut({ scope: 'global' });
+    if (error) {
+      await supabase.auth.signOut({ scope: 'local' });
+    }
+  } catch {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  }
 }
 
 /* ================= BOOTSTRAP ================= */
@@ -342,6 +355,7 @@ export async function getBootstrap() {
   // Sync auth_uid & verify user exists in public.users
   const { data: appUser, error: userErr } = await supabase.rpc('sync_my_auth_uid');
   if (userErr || !appUser) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     throw new Error(userErr?.message || 'ไม่พบอีเมลนี้ในระบบ กรุณาติดต่อผู้ดูแลระบบ (Admin)');
   }
 
@@ -822,4 +836,13 @@ export function subscribeTicketsRealtime(onChange) {
     .channel('tickets-live')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, onChange)
     .subscribe();
+}
+
+export function unsubscribeRealtime(channel) {
+  if (!supabase || !channel) return;
+  try {
+    supabase.removeChannel(channel);
+  } catch {
+    // ignore cleanup errors
+  }
 }
