@@ -12,6 +12,7 @@ dist/
 # Vercel & Supabase local cache
 .vercel/
 .supabase/
+supabase/.temp/
 
 # Logs & OS files
 *.log
