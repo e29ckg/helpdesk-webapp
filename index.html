@@ -371,7 +371,10 @@
         <div class="panel">
           <div class="panel-header">
             <h2 class="panel-title">จัดการข้อมูลระบบ (Admin Console)</h2>
-            <button id="btnReloadAdmin" class="btn btn-secondary btn-sm">โหลดข้อมูลล่าสุด</button>
+            <div class="panel-header-actions">
+              <button id="btnPurgeOldTickets" class="btn btn-danger-outline btn-sm">ล้างใบงานเก่าเกิน 6 เดือน</button>
+              <button id="btnReloadAdmin" class="btn btn-secondary btn-sm">โหลดข้อมูลล่าสุด</button>
+            </div>
           </div>
           <div class="sub-tabs">
             <button class="sub-tab active" data-admtab="users">ผู้ใช้งาน (Users)</button>
@@ -595,6 +598,23 @@
           <button type="submit" class="btn btn-primary" id="btnAdmSaveCfg">บันทึกการตั้งค่า</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- CONFIRM DELETE MODAL (ADMIN) -->
+  <div id="confirmDeleteModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-head" style="background:var(--danger-soft);border-bottom-color:#fecaca;">
+        <h3 class="panel-title" id="confirmDeleteTitle" style="color:var(--danger);">ยืนยันการลบข้อมูล</h3>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="confirmDeleteModal">ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div id="confirmDeleteBody" style="font-size:13.5px;color:var(--ink);line-height:1.6;"></div>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-secondary" data-close-modal="confirmDeleteModal">ยกเลิก</button>
+          <button type="button" class="btn btn-danger" id="btnConfirmDeleteSubmit">ยืนยันลบถาวร</button>
+        </div>
+      </div>
     </div>
   </div>
 

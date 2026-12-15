@@ -15,6 +15,9 @@ import {
   updateTicketStatus,
   reassignTicket,
   addComment,
+  deleteTicket,
+  previewOldClosedTickets,
+  purgeOldClosedTickets,
   updateMyProfile,
   generateLinkCode,
   addLocationToConfig,
@@ -45,6 +48,8 @@ const STATE = {
   loadingBarCount: 0,
   loadingOverlayCount: 0,
   loadingMsgStack: [],
+  currentTicket: null,
+  pendingDeleteAction: null,
   adminData: { users: [], categories: [], configs: [], errorLogs: [] }
 };
 
@@ -583,6 +588,7 @@ const ACTION_TYPE_LABELS = {
 
 function renderTicketModal(detail) {
   const t = detail.ticket;
+  STATE.currentTicket = t;
   const u = STATE.user;
   const isAdmin = u.role === 'Admin';
   const isTech = u.role === 'Technician';
@@ -668,6 +674,24 @@ function renderTicketModal(detail) {
             </div>
             <button class="btn btn-primary btn-sm" id="btnSubmitReassign" data-tid="${esc(t.ticket_id)}">บันทึกการมอบหมาย</button>
           </div>
+        </div>
+      </section>`;
+  }
+
+  // Section 3b: Admin Permanent Delete (Closed / Cancelled only)
+  let adminDeleteSectionHtml = '';
+  if (isAdmin && ['Closed', 'Cancelled'].includes(t.status)) {
+    const imgCount = (t.image_paths?.length || 0) + (t.completion_paths?.length || 0);
+    adminDeleteSectionHtml = `
+      <section class="tm-section tm-section-danger">
+        <div class="tm-section-head">
+          <h4 class="tm-section-title"><span class="tm-section-dot"></span>จัดการข้อมูลใบงาน (Admin)</h4>
+        </div>
+        <div class="tm-section-body">
+          <p style="margin:0 0 10px;font-size:12.5px;color:var(--ink-muted);">
+            ลบใบแจ้งซ่อมนี้ถาวรได้เฉพาะสถานะ <b>ปิดงานแล้ว</b> หรือ <b>ยกเลิก</b> โดยระบบจะลบประวัติการดำเนินการ ข้อความโต้ตอบ${imgCount > 0 ? ` และรูปภาพประกอบ (${imgCount} รูป)` : ''} ออกทั้งหมดและไม่สามารถกู้คืนได้
+          </p>
+          <button type="button" class="btn btn-danger btn-sm" id="btnRequestDeleteTicket" data-tid="${esc(t.ticket_id)}">ลบใบแจ้งซ่อมนี้ถาวร</button>
         </div>
       </section>`;
   }
@@ -763,6 +787,9 @@ function renderTicketModal(detail) {
         ${logsHtml}
       </div>
     </section>
+
+    <!-- 6. Admin Danger Zone (Closed / Cancelled only) -->
+    ${adminDeleteSectionHtml}
   `;
 
   const afterInput = $('fAfterImages');
@@ -958,6 +985,14 @@ function openAdminCategoryModal(cat = null) {
   $('admBakTech').value = cat?.backup_tech_id || '';
   $('adminCategoryModal').classList.remove('hidden');
   setTimeout(() => (isEdit ? $('admCatName') : $('admCatId')).focus(), 60);
+}
+
+function openConfirmDeleteModal({ title, bodyHtml, confirmLabel = 'ยืนยันลบถาวร', onConfirm }) {
+  $('confirmDeleteTitle').textContent = title || 'ยืนยันการลบข้อมูล';
+  $('confirmDeleteBody').innerHTML = bodyHtml || '';
+  $('btnConfirmDeleteSubmit').textContent = confirmLabel;
+  STATE.pendingDeleteAction = onConfirm || null;
+  $('confirmDeleteModal').classList.remove('hidden');
 }
 
 function openAdminConfigModal(cfg) {
@@ -1178,16 +1213,50 @@ function bindEvents() {
 
   // Modals close (backdrop, buttons & Escape key)
   $('btnCloseTicketModal').onclick = () => $('ticketModal').classList.add('hidden');
-  ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal'].forEach((id) => {
+  ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal', 'confirmDeleteModal'].forEach((id) => {
     $(id).onclick = (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); };
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal'].forEach((id) => {
+      ['ticketModal', 'profileModal', 'adminUserModal', 'adminCategoryModal', 'adminConfigModal', 'confirmDeleteModal'].forEach((id) => {
         $(id).classList.add('hidden');
       });
     }
   });
+
+  $('btnConfirmDeleteSubmit').onclick = async () => {
+    const fn = STATE.pendingDeleteAction;
+    if (!fn) return;
+    $('confirmDeleteModal').classList.add('hidden');
+    STATE.pendingDeleteAction = null;
+    await fn();
+  };
+
+  $('btnPurgeOldTickets').onclick = async () => {
+    const preview = await runWithLoading(() => previewOldClosedTickets(180), 'กำลังตรวจสอบใบงานเก่าเกิน 6 เดือน...');
+    if (preview.count === 0) {
+      showToast('ไม่พบใบงานที่ปิดงานแล้วหรือยกเลิกซึ่งมีอายุเกิน 6 เดือน', 'success');
+      return;
+    }
+    const sampleIds = preview.tickets.slice(0, 6).map((x) => `<code>${esc(x.ticket_id)}</code>`).join(', ');
+    const moreText = preview.count > 6 ? ` และอีก ${preview.count - 6} รายการ` : '';
+    openConfirmDeleteModal({
+      title: 'ยืนยันล้างใบงานเก่าเกิน 6 เดือน',
+      confirmLabel: `ยืนยันลบทั้งหมด (${preview.count} ใบงาน)`,
+      bodyHtml: `
+        <p style="margin:0 0 8px;">พบใบแจ้งซ่อมสถานะ <b>ปิดงานแล้ว / ยกเลิก</b> ที่เก่าเกิน 6 เดือน (180 วัน) จำนวน <b style="color:var(--danger);">${preview.count} รายการ</b>${preview.totalImages > 0 ? ` และรูปภาพประกอบ <b>${preview.totalImages} รูป</b>` : ''}</p>
+        <div style="font-size:12.5px;color:var(--ink-muted);background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+          รายการตัวอย่าง: ${sampleIds}${moreText}
+        </div>
+        <p style="margin:0;font-size:12.5px;color:var(--danger);">การลบนี้ไม่สามารถย้อนกลับได้ และข้อมูล KPI สะสมจะลดลงตามจำนวนที่ลบ</p>
+      `,
+      onConfirm: async () => {
+        const res = await runWithLoading(() => purgeOldClosedTickets(180, STATE.user), 'กำลังลบใบงานเก่าและรูปภาพประกอบ...');
+        showToast(`ล้างใบงานเก่าแล้ว ${res.deletedCount} รายการ${res.removedImages > 0 ? ` (ลบรูป ${res.removedImages} รูป)` : ''}`, 'success');
+        await loadTickets(true);
+      }
+    });
+  };
 
   // Admin modal form submits
   $('adminUserForm').onsubmit = async (ev) => {
@@ -1317,6 +1386,33 @@ function bindEvents() {
       showToast('ยกเลิกใบแจ้งซ่อมเรียบร้อยแล้ว', 'success');
       openTicketDetail(e.target.dataset.tid);
       return loadTickets(true);
+    }
+
+    if (e.target.id === 'btnRequestDeleteTicket') {
+      const t = STATE.currentTicket;
+      if (!t || t.ticket_id !== e.target.dataset.tid) return;
+      const imgCount = (t.image_paths?.length || 0) + (t.completion_paths?.length || 0);
+      openConfirmDeleteModal({
+        title: `ยืนยันลบใบแจ้งซ่อม ${t.ticket_id}`,
+        confirmLabel: 'ยืนยันลบถาวร',
+        bodyHtml: `
+          <p style="margin:0 0 8px;">คุณต้องการลบใบแจ้งซ่อม <b>${esc(t.ticket_id)}</b> (สถานะ: <span class="badge ${statusClass(t.status)}">${esc(statusLabel(t.status))}</span>) ออกจากระบบอย่างถาวรใช่หรือไม่?</p>
+          <div style="font-size:12.5px;color:var(--ink-muted);background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+            <div><b>ผู้แจ้ง:</b> ${esc(t.reporter_name)}</div>
+            <div><b>อาการ:</b> ${esc(t.description)}</div>
+            ${imgCount > 0 ? `<div><b>รูปภาพที่จะถูกลบ:</b> ${imgCount} รูป</div>` : ''}
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--danger);">ประวัติการดำเนินการ ข้อความโต้ตอบ และรูปภาพทั้งหมดของใบงานนี้จะถูกลบถาวรและไม่สามารถกู้คืนได้</p>
+        `,
+        onConfirm: async () => {
+          const res = await runWithLoading(() => deleteTicket(t, STATE.user), 'กำลังลบใบแจ้งซ่อมและรูปภาพประกอบ...');
+          $('ticketModal').classList.add('hidden');
+          STATE.currentTicket = null;
+          showToast(`ลบใบแจ้งซ่อม ${res.ticket_id} เรียบร้อยแล้ว${res.removedImages > 0 ? ` (ลบรูป ${res.removedImages} รูป)` : ''}`, 'success');
+          await loadTickets(true);
+        }
+      });
+      return;
     }
 
     if (e.target.id === 'btnSubmitReassign') {

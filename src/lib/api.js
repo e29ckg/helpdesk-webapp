@@ -719,6 +719,139 @@ export async function addComment(ticketId, message, isInternal, user) {
   return data;
 }
 
+function collectTicketImagePaths(tickets) {
+  const set = new Set();
+  (tickets || []).forEach((t) => {
+    (Array.isArray(t.image_paths) ? t.image_paths : []).forEach((p) => { if (p) set.add(String(p)); });
+    (Array.isArray(t.completion_paths) ? t.completion_paths : []).forEach((p) => { if (p) set.add(String(p)); });
+  });
+  return Array.from(set);
+}
+
+async function removeStorageImages(paths) {
+  if (!paths || paths.length === 0) return 0;
+  if (IS_DEMO_MODE) {
+    paths.forEach((p) => { delete DEMO.imageBlobUrls[p]; });
+    return paths.length;
+  }
+  let removed = 0;
+  for (let i = 0; i < paths.length; i += 100) {
+    const batch = paths.slice(i, i + 100);
+    const { error } = await supabase.storage.from('ticket-images').remove(batch);
+    if (!error) removed += batch.length;
+    else console.warn('ticket-images remove warning:', error.message);
+  }
+  return removed;
+}
+
+export async function deleteTicket(ticket, adminUser) {
+  if (!adminUser || adminUser.role !== 'Admin') {
+    throw new Error('FORBIDDEN: เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบใบแจ้งซ่อมได้');
+  }
+  if (!ticket || !['Closed', 'Cancelled'].includes(ticket.status)) {
+    throw new Error('ลบได้เฉพาะใบแจ้งซ่อมที่สถานะ "ปิดงานแล้ว" หรือ "ยกเลิก" เท่านั้น');
+  }
+
+  const imagePaths = collectTicketImagePaths([ticket]);
+
+  if (IS_DEMO_MODE) {
+    const idx = DEMO.tickets.findIndex((x) => x.ticket_id === ticket.ticket_id);
+    if (idx < 0) throw new Error('ไม่พบใบแจ้งซ่อมที่ต้องการลบ');
+    DEMO.tickets.splice(idx, 1);
+    DEMO.logs = DEMO.logs.filter((l) => l.ticket_id !== ticket.ticket_id);
+    DEMO.comments = DEMO.comments.filter((c) => c.ticket_id !== ticket.ticket_id);
+    const removedImages = await removeStorageImages(imagePaths);
+    return { ticket_id: ticket.ticket_id, removedImages };
+  }
+
+  const { data: deletedRows, error } = await supabase
+    .from('tickets')
+    .delete()
+    .eq('ticket_id', ticket.ticket_id)
+    .in('status', ['Closed', 'Cancelled'])
+    .select('ticket_id');
+
+  if (error) throw error;
+  if (!deletedRows || deletedRows.length === 0) {
+    throw new Error('ไม่สามารถลบใบงานได้ (กรุณาตรวจสอบว่ารันไฟล์ 003_admin_delete_tickets.sql ใน Supabase แล้ว)');
+  }
+
+  const removedImages = await removeStorageImages(imagePaths);
+  return { ticket_id: ticket.ticket_id, removedImages };
+}
+
+export async function previewOldClosedTickets(days = 180) {
+  const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+  let rows = [];
+
+  if (IS_DEMO_MODE) {
+    rows = DEMO.tickets.filter((t) => ['Closed', 'Cancelled'].includes(t.status));
+  } else {
+    const { data, error } = await supabase
+      .from('tickets')
+      .select('ticket_id, status, closed_at, updated_at, date_time, image_paths, completion_paths')
+      .in('status', ['Closed', 'Cancelled']);
+    if (error) throw error;
+    rows = data || [];
+  }
+
+  const expired = rows.filter((t) => {
+    const refTime = new Date(t.closed_at || t.updated_at || t.date_time).getTime();
+    return Number.isFinite(refTime) && refTime < cutoffMs;
+  });
+
+  const imagePaths = collectTicketImagePaths(expired);
+  return {
+    days,
+    count: expired.length,
+    tickets: expired,
+    imagePaths,
+    totalImages: imagePaths.length
+  };
+}
+
+export async function purgeOldClosedTickets(days = 180, adminUser) {
+  if (!adminUser || adminUser.role !== 'Admin') {
+    throw new Error('FORBIDDEN: เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถล้างใบแจ้งซ่อมเก่าได้');
+  }
+
+  const preview = await previewOldClosedTickets(days);
+  if (preview.count === 0) {
+    return { deletedCount: 0, removedImages: 0 };
+  }
+
+  const ids = preview.tickets.map((t) => t.ticket_id);
+
+  if (IS_DEMO_MODE) {
+    const idSet = new Set(ids);
+    DEMO.tickets = DEMO.tickets.filter((t) => !idSet.has(t.ticket_id));
+    DEMO.logs = DEMO.logs.filter((l) => !idSet.has(l.ticket_id));
+    DEMO.comments = DEMO.comments.filter((c) => !idSet.has(c.ticket_id));
+    const removedImages = await removeStorageImages(preview.imagePaths);
+    return { deletedCount: ids.length, removedImages };
+  }
+
+  let deletedCount = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    const { data: deletedRows, error } = await supabase
+      .from('tickets')
+      .delete()
+      .in('ticket_id', batch)
+      .in('status', ['Closed', 'Cancelled'])
+      .select('ticket_id');
+    if (error) throw error;
+    deletedCount += (deletedRows || []).length;
+  }
+
+  if (deletedCount === 0) {
+    throw new Error('ไม่สามารถลบใบงานเก่าได้ (กรุณาตรวจสอบว่ารันไฟล์ 003_admin_delete_tickets.sql ใน Supabase แล้ว)');
+  }
+
+  const removedImages = await removeStorageImages(preview.imagePaths);
+  return { deletedCount, removedImages };
+}
+
 /* ================= PROFILE, LINKING & LOCATIONS ================= */
 export async function updateMyProfile(userId, patch) {
   if (IS_DEMO_MODE) {

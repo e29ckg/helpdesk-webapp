@@ -650,6 +650,13 @@ table.data-table input[type="text"] { min-width: 170px; }
 .tm-section-admin .tm-section-title { color: #92400e; }
 .tm-section-admin .tm-section-dot { background: #d97706; }
 
+.tm-section-danger .tm-section-head {
+  background: var(--danger-soft);
+  border-bottom-color: #fecaca;
+}
+.tm-section-danger .tm-section-title { color: var(--danger); }
+.tm-section-danger .tm-section-dot { background: #dc2626; }
+
 .tm-section-count {
   font-size: 11.5px;
   font-weight: 600;
@@ -994,7 +1001,7 @@ table.data-table input[type="text"] { min-width: 170px; }
 
 @media print {
   body { background: #fff !important; margin: 0; padding: 0; }
-  #loginView, #appView, #ticketModal, #profileModal, #adminUserModal, #adminCategoryModal, #adminConfigModal, #toast, #loadingBar, #loadingOverlay { display: none !important; }
+  #loginView, #appView, #ticketModal, #profileModal, #adminUserModal, #adminCategoryModal, #adminConfigModal, #confirmDeleteModal, #toast, #loadingBar, #loadingOverlay { display: none !important; }
   #qrPrintArea { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 14mm; padding: 8mm; background: #fff; }
   #qrPrintArea.print-single { grid-template-columns: 1fr; justify-items: center; }
   .print-poster-item { border: 1px dashed #94a3b8; padding: 4mm; page-break-inside: avoid; break-inside: avoid; text-align: center; }
