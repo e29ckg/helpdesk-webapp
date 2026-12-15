@@ -945,6 +945,189 @@ export async function getDashboardStats(cfg = {}) {
   };
 }
 
+export async function getMonthlyReport(year, month, cfg = {}) {
+  const y = Number(year);
+  const m = Number(month); // 1..12
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const startIso = `${y}-${pad2(m)}-01T00:00:00+07:00`;
+  const endIso = `${nextY}-${pad2(nextM)}-01T00:00:00+07:00`;
+  const startMs = new Date(startIso).getTime();
+  const endMs = new Date(endIso).getTime();
+
+  let rawTickets = [];
+  let users = [];
+
+  if (IS_DEMO_MODE) {
+    rawTickets = DEMO.tickets.filter((t) => {
+      const ts = new Date(t.date_time).getTime();
+      return ts >= startMs && ts < endMs;
+    });
+    users = DEMO.users;
+  } else {
+    const [{ data: tRows, error: tErr }, { data: uRows }] = await Promise.all([
+      supabase
+        .from('tickets')
+        .select('*')
+        .gte('date_time', startIso)
+        .lt('date_time', endIso)
+        .order('date_time', { ascending: false }),
+      supabase.from('users').select('user_id, full_name, role')
+    ]);
+    if (tErr) throw tErr;
+    rawTickets = tRows || [];
+    users = uRows || [];
+  }
+
+  const usersMap = {};
+  (users || []).forEach((u) => { usersMap[u.user_id] = u; });
+
+  const byStatus = { New: 0, 'In Progress': 0, Pending: 0, Resolved: 0, Reopened: 0, Closed: 0, Cancelled: 0 };
+  const byPriority = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+  const byCategory = {};
+  const byDepartment = {};
+  const byLocation = {};
+  const techPerf = {};
+
+  let overdueCount = 0;
+  let slaEligible = 0;
+  let slaMet = 0;
+  let slaBreached = 0;
+  let mttaSum = 0;
+  let mttaCount = 0;
+  let mttrSum = 0;
+  let mttrCount = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+
+  const tickets = rawTickets.map((t) => {
+    const sla = computeSlaState(t, cfg);
+    const techName = usersMap[t.assigned_tech_id]?.full_name || 'รอรับงาน';
+    const catName = t.issue_category || 'อื่นๆ';
+    const deptName = t.department || 'ไม่ระบุแผนก';
+    const locName = t.location || 'ไม่ระบุสถานที่';
+
+    if (Object.prototype.hasOwnProperty.call(byStatus, t.status)) byStatus[t.status] += 1;
+    if (Object.prototype.hasOwnProperty.call(byPriority, t.priority)) byPriority[t.priority] += 1;
+
+    if (!byCategory[catName]) byCategory[catName] = { total: 0, closed: 0, slaMet: 0, slaEligible: 0 };
+    byCategory[catName].total += 1;
+    if (['Resolved', 'Closed'].includes(t.status)) byCategory[catName].closed += 1;
+
+    byDepartment[deptName] = (byDepartment[deptName] || 0) + 1;
+    byLocation[locName] = (byLocation[locName] || 0) + 1;
+
+    if (sla.state === 'OVERDUE') overdueCount += 1;
+    if (sla.state === 'MET' || sla.state === 'BREACHED') {
+      slaEligible += 1;
+      byCategory[catName].slaEligible += 1;
+      if (sla.state === 'MET') {
+        slaMet += 1;
+        byCategory[catName].slaMet += 1;
+      } else {
+        slaBreached += 1;
+      }
+    }
+
+    if (t.date_time && t.started_at) {
+      mttaSum += Math.max(0, (new Date(t.started_at) - new Date(t.date_time)) / 60000);
+      mttaCount += 1;
+    }
+    let mttrHrs = null;
+    if (t.date_time && t.completed_at) {
+      mttrHrs = Math.max(0, (new Date(t.completed_at) - new Date(t.date_time)) / 3600000);
+      mttrSum += mttrHrs;
+      mttrCount += 1;
+    }
+    if (Number(t.rating) >= 1 && Number(t.rating) <= 5) {
+      ratingSum += Number(t.rating);
+      ratingCount += 1;
+    }
+
+    if (t.assigned_tech_id) {
+      if (!techPerf[techName]) {
+        techPerf[techName] = {
+          name: techName,
+          total: 0,
+          completed: 0,
+          open: 0,
+          slaMet: 0,
+          slaEligible: 0,
+          mttrSum: 0,
+          mttrCount: 0,
+          ratingSum: 0,
+          ratingCount: 0
+        };
+      }
+      const tp = techPerf[techName];
+      tp.total += 1;
+      if (['Resolved', 'Closed'].includes(t.status)) tp.completed += 1;
+      else if (t.status !== 'Cancelled') tp.open += 1;
+      if (sla.state === 'MET' || sla.state === 'BREACHED') {
+        tp.slaEligible += 1;
+        if (sla.state === 'MET') tp.slaMet += 1;
+      }
+      if (mttrHrs !== null) {
+        tp.mttrSum += mttrHrs;
+        tp.mttrCount += 1;
+      }
+      if (Number(t.rating) >= 1 && Number(t.rating) <= 5) {
+        tp.ratingSum += Number(t.rating);
+        tp.ratingCount += 1;
+      }
+    }
+
+    return { ...t, assigned_tech_name: techName, sla };
+  });
+
+  const total = tickets.length;
+  const completedCount = byStatus.Resolved + byStatus.Closed;
+  const openCount = byStatus.New + byStatus['In Progress'] + byStatus.Pending + byStatus.Reopened;
+  const cancelledCount = byStatus.Cancelled;
+  const effectiveTotal = Math.max(0, total - cancelledCount);
+  const completionRatePct = effectiveTotal > 0 ? Math.round((completedCount / effectiveTotal) * 100) : 0;
+
+  const techPerformance = Object.values(techPerf)
+    .map((tp) => ({
+      name: tp.name,
+      total: tp.total,
+      completed: tp.completed,
+      open: tp.open,
+      slaPct: tp.slaEligible > 0 ? Math.round((tp.slaMet / tp.slaEligible) * 100) : null,
+      avgMttrHours: tp.mttrCount > 0 ? Number((tp.mttrSum / tp.mttrCount).toFixed(1)) : null,
+      avgCsat: tp.ratingCount > 0 ? Number((tp.ratingSum / tp.ratingCount).toFixed(2)) : null,
+      ratingCount: tp.ratingCount
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  return {
+    year: y,
+    month: m,
+    total,
+    completedCount,
+    openCount,
+    cancelledCount,
+    completionRatePct,
+    overdueCount,
+    slaEligible,
+    slaMet,
+    slaBreached,
+    slaCompliancePct: slaEligible > 0 ? Math.round((slaMet / slaEligible) * 100) : 100,
+    avgMttaMinutes: mttaCount > 0 ? Math.round(mttaSum / mttaCount) : 0,
+    avgMttrHours: mttrCount > 0 ? Number((mttrSum / mttrCount).toFixed(1)) : 0,
+    avgCsat: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : 0,
+    ratingCount,
+    byStatus,
+    byPriority,
+    byCategory,
+    byDepartment,
+    byLocation,
+    techPerformance,
+    tickets
+  };
+}
+
 export async function getAdminAllData() {
   if (IS_DEMO_MODE) {
     return { users: DEMO.users, categories: DEMO.categories, configs: DEMO.configs, errorLogs: DEMO.errorLogs };

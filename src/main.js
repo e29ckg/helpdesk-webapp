@@ -22,6 +22,7 @@ import {
   generateLinkCode,
   addLocationToConfig,
   getDashboardStats,
+  getMonthlyReport,
   getAdminAllData,
   adminSaveUser,
   adminSaveCategory,
@@ -50,6 +51,8 @@ const STATE = {
   loadingMsgStack: [],
   currentTicket: null,
   pendingDeleteAction: null,
+  lastMonthlyReport: null,
+  reportSelectorsReady: false,
   adminData: { users: [], categories: [], configs: [], errorLogs: [] }
 };
 
@@ -336,6 +339,7 @@ function openGuestCreateView(prefillParams = null) {
 
   $('tabTickets').classList.add('hidden');
   $('tabDashboard').classList.add('hidden');
+  $('tabReport').classList.add('hidden');
   $('tabQrCode').classList.add('hidden');
   $('tabAdmin').classList.add('hidden');
   $('tabCreate').classList.remove('hidden');
@@ -368,6 +372,7 @@ function renderAuthenticatedShell(data) {
   $('tabTickets').classList.remove('hidden');
   $('tabCreate').classList.remove('hidden');
   $('tabDashboard').classList.toggle('hidden', !isTechOrAdmin);
+  $('tabReport').classList.toggle('hidden', !isTechOrAdmin);
   $('tabQrCode').classList.toggle('hidden', !isTechOrAdmin);
   $('tabAdmin').classList.toggle('hidden', !isAdmin);
   $('filterScope').classList.toggle('hidden', !isTechOrAdmin);
@@ -421,7 +426,7 @@ function switchTab(tab) {
     showLoginView();
     return;
   }
-  ['tickets', 'create', 'dashboard', 'qrcode', 'admin'].forEach((name) => {
+  ['tickets', 'create', 'dashboard', 'report', 'qrcode', 'admin'].forEach((name) => {
     $('sec-' + name).classList.toggle('hidden', name !== tab);
   });
   document.querySelectorAll('.nav-tab').forEach((btn) => {
@@ -429,6 +434,10 @@ function switchTab(tab) {
   });
   if (tab === 'tickets') loadTickets();
   if (tab === 'dashboard') loadDashboard();
+  if (tab === 'report') {
+    initMonthlyReportSelectors();
+    loadMonthlyReport();
+  }
   if (tab === 'qrcode') initQrStudioView();
   if (tab === 'admin') loadAdminData();
 }
@@ -849,6 +858,281 @@ async function loadDashboard() {
   }</tbody></table>`;
 }
 
+/* ================= MONTHLY SUMMARY REPORT ================= */
+const THAI_MONTHS = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+];
+
+function getBangkokNowParts() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts(new Date());
+  const y = Number(parts.find((p) => p.type === 'year')?.value || new Date().getFullYear());
+  const m = Number(parts.find((p) => p.type === 'month')?.value || (new Date().getMonth() + 1));
+  return { year: y, month: m };
+}
+
+function initMonthlyReportSelectors() {
+  if (STATE.reportSelectorsReady) return;
+  const { year, month } = getBangkokNowParts();
+  $('reportMonthSelect').innerHTML = THAI_MONTHS.map((name, idx) => `<option value="${idx + 1}"${idx + 1 === month ? ' selected' : ''}>${name}</option>`).join('');
+  const years = [];
+  for (let y = year + 1; y >= year - 4; y--) years.push(y);
+  $('reportYearSelect').innerHTML = years.map((y) => `<option value="${y}"${y === year ? ' selected' : ''}>พ.ศ. ${y + 543} (${y})</option>`).join('');
+  STATE.reportSelectorsReady = true;
+}
+
+function stepReportMonth(delta) {
+  initMonthlyReportSelectors();
+  let y = Number($('reportYearSelect').value);
+  let m = Number($('reportMonthSelect').value) + delta;
+  if (m < 1) { m = 12; y -= 1; }
+  if (m > 12) { m = 1; y += 1; }
+  const yearSel = $('reportYearSelect');
+  if (!Array.from(yearSel.options).some((o) => Number(o.value) === y)) {
+    const opt = document.createElement('option');
+    opt.value = String(y);
+    opt.textContent = `พ.ศ. ${y + 543} (${y})`;
+    yearSel.appendChild(opt);
+  }
+  yearSel.value = String(y);
+  $('reportMonthSelect').value = String(m);
+  loadMonthlyReport();
+}
+
+async function loadMonthlyReport() {
+  initMonthlyReportSelectors();
+  const y = Number($('reportYearSelect').value);
+  const m = Number($('reportMonthSelect').value);
+  const report = await runWithLoading(
+    () => getMonthlyReport(y, m, STATE.bootstrap.cfg),
+    `กำลังสร้างรายงานประจำเดือน ${THAI_MONTHS[m - 1]} ${y + 543}...`
+  );
+  STATE.lastMonthlyReport = report;
+  renderMonthlyReport(report);
+}
+
+function renderReportProgressRows(items, total) {
+  if (!items.length) return '<div class="tm-empty">ไม่มีข้อมูลในเดือนที่เลือก</div>';
+  return items.map((it) => {
+    const pct = total > 0 ? Math.round((it.count / total) * 100) : 0;
+    return `
+      <div class="report-bar-row">
+        <div class="report-bar-top">
+          <span>${it.labelHtml}</span>
+          <span><b>${it.count}</b> <span style="color:var(--ink-soft);">(${pct}%)${it.extra ? ` • ${it.extra}` : ''}</span></span>
+        </div>
+        <div class="report-bar-track">
+          <div class="report-bar-fill" style="width:${pct}%;background:${it.color};"></div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function renderMonthlyReport(r) {
+  const periodThai = `${THAI_MONTHS[r.month - 1]} พ.ศ. ${r.year + 543}`;
+  const appName = STATE.bootstrap?.appName || 'ระบบแจ้งซ่อม-ทันที';
+  $('reportPeriodLabel').textContent = `สรุปผลการดำเนินงานประจำเดือน ${periodThai}`;
+  $('reportPrintTitle').textContent = `${appName} — รายงานสรุปประจำเดือน ${periodThai}`;
+  $('reportPrintMeta').textContent = `พิมพ์เมื่อ: ${formatBangkokDateTime(new Date().toISOString())} • ผู้จัดทำ: ${STATE.user?.full_name || '-'}`;
+  $('reportTotalBadge').textContent = `${r.total} รายการ`;
+  $('reportListCount').textContent = `${r.tickets.length} รายการ`;
+
+  // 1. Monthly KPI cards
+  const card = (l, v, sub, color) => `<div class="kpi-card"><div class="kpi-label">${l}</div><div class="kpi-value"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="kpi-sub">${sub}</div></div>`;
+  $('reportKpiGrid').innerHTML = [
+    card('ใบแจ้งซ่อมทั้งหมด', r.total, `ประจำเดือน ${THAI_MONTHS[r.month - 1]}`),
+    card('ซ่อมเสร็จ / ปิดงาน', r.completedCount, `อัตราสำเร็จ ${r.completionRatePct}%`, 'var(--success)'),
+    card('กำลังดำเนินการ / ค้าง', r.openCount, `เกินกำหนด SLA ${r.overdueCount} รายการ`, r.overdueCount > 0 ? 'var(--danger)' : ''),
+    card('ยกเลิกใบงาน', r.cancelledCount, 'รายการที่ถูกยกเลิก'),
+    card('% ผ่านเกณฑ์ SLA', `${r.slaCompliancePct}%`, `ผ่าน ${r.slaMet} / เกิน ${r.slaBreached}`, r.slaCompliancePct < 80 ? 'var(--danger)' : 'var(--primary)'),
+    card('MTTA เฉลี่ย', `${r.avgMttaMinutes} นาที`, 'เวลารับงานเฉลี่ย'),
+    card('MTTR เฉลี่ย', `${r.avgMttrHours} ชม.`, 'เวลาซ่อมเสร็จเฉลี่ย'),
+    card('ความพึงพอใจ (CSAT)', r.ratingCount > 0 ? `${r.avgCsat} / 5` : '-', r.ratingCount > 0 ? `จาก ${r.ratingCount} รีวิว` : 'ยังไม่มีคะแนนประเมิน', '#d97706')
+  ].join('');
+
+  // 2. Status breakdown
+  const statusPalette = {
+    New: '#2563eb',
+    'In Progress': '#0284c7',
+    Pending: '#d97706',
+    Resolved: '#16a34a',
+    Reopened: '#dc2626',
+    Closed: '#475569',
+    Cancelled: '#94a3b8'
+  };
+  const statusItems = Object.keys(statusPalette)
+    .map((k) => ({
+      labelHtml: `<span class="badge ${statusClass(k)}">${esc(statusLabel(k))}</span>`,
+      count: r.byStatus[k] || 0,
+      color: statusPalette[k]
+    }))
+    .filter((x) => x.count > 0);
+  $('reportByStatus').innerHTML = renderReportProgressRows(statusItems, r.total);
+
+  // 3. Priority breakdown
+  const prioPalette = {
+    Critical: '#dc2626',
+    High: '#ea580c',
+    Medium: '#0284c7',
+    Low: '#16a34a'
+  };
+  const prioItems = ['Critical', 'High', 'Medium', 'Low']
+    .map((p) => ({
+      labelHtml: `<span class="badge pr-${p}">${esc(priorityLabel(p))}</span>`,
+      count: r.byPriority[p] || 0,
+      color: prioPalette[p]
+    }))
+    .filter((x) => x.count > 0);
+  $('reportByPriority').innerHTML = renderReportProgressRows(prioItems, r.total);
+
+  // 4. Category breakdown
+  const catItems = Object.entries(r.byCategory || {})
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(([name, st]) => ({
+      labelHtml: esc(name),
+      count: st.total,
+      color: '#1e3a8a',
+      extra: st.slaEligible > 0 ? `SLA ${Math.round((st.slaMet / st.slaEligible) * 100)}%` : ''
+    }));
+  $('reportByCategory').innerHTML = renderReportProgressRows(catItems, r.total);
+
+  // 5. Department breakdown
+  const deptItems = Object.entries(r.byDepartment || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name, count]) => ({
+      labelHtml: esc(name),
+      count,
+      color: '#f97316'
+    }));
+  $('reportByDepartment').innerHTML = renderReportProgressRows(deptItems, r.total);
+
+  // 6. Technician performance table
+  $('reportTechTable').innerHTML = r.techPerformance.length === 0
+    ? '<div class="tm-empty">ยังไม่มีข้อมูลการมอบหมายช่างในเดือนที่เลือก</div>'
+    : `<table class="data-table">
+        <thead>
+          <tr>
+            <th>ช่างผู้รับผิดชอบ</th>
+            <th>งานทั้งหมด</th>
+            <th>เสร็จ/ปิดงาน</th>
+            <th>งานค้าง</th>
+            <th>ผ่าน SLA</th>
+            <th>MTTR เฉลี่ย</th>
+            <th>CSAT</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${r.techPerformance.map((tp) => `
+            <tr>
+              <td><b>${esc(tp.name)}</b></td>
+              <td>${tp.total}</td>
+              <td style="color:var(--success);font-weight:600;">${tp.completed}</td>
+              <td>${tp.open}</td>
+              <td>${tp.slaPct !== null ? `${tp.slaPct}%` : '-'}</td>
+              <td>${tp.avgMttrHours !== null ? `${tp.avgMttrHours} ชม.` : '-'}</td>
+              <td>${tp.avgCsat !== null ? `★ ${tp.avgCsat} (${tp.ratingCount})` : '-'}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>`;
+
+  // 7. Monthly ticket details table
+  $('reportTicketTable').innerHTML = r.tickets.length === 0
+    ? '<div class="tm-empty">ไม่พบรายการใบแจ้งซ่อมในเดือนที่เลือก</div>'
+    : `<table class="data-table">
+        <thead>
+          <tr>
+            <th>เลขที่ใบงาน</th>
+            <th>วันที่แจ้ง</th>
+            <th>ผู้แจ้ง / แผนก</th>
+            <th>หมวดหมู่ / สถานที่</th>
+            <th>ความสำคัญ</th>
+            <th>สถานะ</th>
+            <th>ช่างผู้รับผิดชอบ</th>
+            <th>SLA</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${r.tickets.map((t) => `
+            <tr class="report-row-clickable" data-open-ticket="${esc(t.ticket_id)}">
+              <td><b style="color:var(--primary);">${esc(t.ticket_id)}</b></td>
+              <td style="white-space:nowrap;">${esc(formatBangkokDateTime(t.date_time))}</td>
+              <td>${esc(t.reporter_name)}<div style="font-size:11.5px;color:var(--ink-soft);">${esc(t.department || '-')}</div></td>
+              <td>${esc(t.issue_category)}<div style="font-size:11.5px;color:var(--ink-soft);">${esc(t.location || '-')}</div></td>
+              <td><span class="badge pr-${esc(t.priority)}">${esc(priorityLabel(t.priority))}</span></td>
+              <td><span class="badge ${statusClass(t.status)}">${esc(statusLabel(t.status))}</span></td>
+              <td>${esc(t.assigned_tech_name)}</td>
+              <td><span class="badge sla-${esc(t.sla?.state || 'NA')}">${esc(t.sla?.label || '-')}</span></td>
+            </tr>`).join('')}
+        </tbody>
+      </table>`;
+}
+
+function csvCell(val) {
+  const s = String(val ?? '').replace(/\r?\n/g, ' ');
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+function exportMonthlyReportCsv() {
+  const r = STATE.lastMonthlyReport;
+  if (!r || r.tickets.length === 0) {
+    showToast('ไม่มีรายการใบแจ้งซ่อมให้ส่งออกในเดือนนี้', 'error');
+    return;
+  }
+  const headers = [
+    'เลขที่ใบงาน', 'วันที่แจ้ง', 'ผู้แจ้งซ่อม', 'แผนก', 'เบอร์ติดต่อ',
+    'สถานที่', 'รหัสครุภัณฑ์', 'หมวดหมู่', 'รายละเอียดปัญหา',
+    'ระดับความสำคัญ', 'สถานะ', 'ช่างผู้รับผิดชอบ', 'ผล SLA',
+    'กำหนดเสร็จ SLA', 'วันที่ซ่อมเสร็จ', 'วันที่ปิดงาน', 'คะแนนประเมิน', 'สรุปผลการซ่อม'
+  ];
+  const rows = r.tickets.map((t) => [
+    t.ticket_id,
+    formatBangkokDateTime(t.date_time),
+    t.reporter_name,
+    t.department,
+    t.contact_phone,
+    t.location,
+    t.asset_id,
+    t.issue_category,
+    t.description,
+    priorityLabel(t.priority),
+    statusLabel(t.status),
+    t.assigned_tech_name,
+    t.sla?.label || '-',
+    formatBangkokDateTime(t.sla_due_at),
+    t.completed_at ? formatBangkokDateTime(t.completed_at) : '',
+    t.closed_at ? formatBangkokDateTime(t.closed_at) : '',
+    t.rating || '',
+    t.resolution_notes || ''
+  ].map(csvCell).join(','));
+
+  const csvContent = '\uFEFF' + [headers.map(csvCell).join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Helpdesk_Report_${r.year}-${String(r.month).padStart(2, '0')}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`ส่งออกไฟล์รายงาน CSV เดือน ${THAI_MONTHS[r.month - 1]} ${r.year + 543} แล้ว`, 'success');
+}
+
+function printMonthlyReport() {
+  document.body.classList.add('printing-report');
+  const cleanup = () => document.body.classList.remove('printing-report');
+  window.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(() => {
+    window.print();
+    setTimeout(cleanup, 1200);
+  }, 120);
+}
+
 /* ================= QR CODE STUDIO ================= */
 function initQrStudioView() {
   renderSingleQrPoster();
@@ -1135,6 +1419,20 @@ function bindEvents() {
   // Create ticket
   $('fBeforeImages').onchange = (e) => handleImageSelection(e.target, 'create');
   $('createTicketForm').onsubmit = handleCreateTicket;
+
+  // Monthly Report controls
+  $('reportMonthSelect').onchange = () => loadMonthlyReport();
+  $('reportYearSelect').onchange = () => loadMonthlyReport();
+  $('btnReportPrevMonth').onclick = () => stepReportMonth(-1);
+  $('btnReportNextMonth').onclick = () => stepReportMonth(1);
+  $('btnReportCurrentMonth').onclick = () => {
+    const { year, month } = getBangkokNowParts();
+    $('reportYearSelect').value = String(year);
+    $('reportMonthSelect').value = String(month);
+    loadMonthlyReport();
+  };
+  $('btnExportReportCsv').onclick = exportMonthlyReportCsv;
+  $('btnPrintReport').onclick = printMonthlyReport;
 
   // QR Studio
   ['qrBaseUrl', 'qrLocationInput', 'qrAssetInput', 'qrHeaderLabel'].forEach((id) => { $(id).oninput = renderSingleQrPoster; });

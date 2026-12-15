@@ -112,6 +112,10 @@
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
             <span>แดชบอร์ด KPI</span>
           </button>
+          <button class="nav-tab hidden" id="tabReport" data-tab="report">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+            <span>รายงานประจำเดือน</span>
+          </button>
           <button class="nav-tab hidden" id="tabQrCode" data-tab="qrcode">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3h-3"/><path d="M14 20h6"/></svg>
             <span>QR แจ้งซ่อมตามสถานที่</span>
@@ -309,6 +313,112 @@
           <div class="panel">
             <h3 class="panel-title" style="margin-bottom:12px;">ภาระงานช่างแต่ละคน (Technician Workload)</h3>
             <div class="table-wrap" id="dashWorkload"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: MONTHLY SUMMARY REPORT -->
+      <section id="sec-report" class="hidden">
+        <div class="panel">
+          <!-- Print-only Executive Header -->
+          <div class="report-print-header">
+            <img src="/logo-mark.png" alt="โลโก้ระบบ" class="report-print-logo">
+            <div>
+              <h2 id="reportPrintTitle" style="margin:0;font-size:18px;color:#0f172a;">รายงานสรุปการแจ้งซ่อมประจำเดือน</h2>
+              <div id="reportPrintMeta" style="font-size:12px;color:#475569;margin-top:2px;"></div>
+            </div>
+          </div>
+
+          <div class="panel-header no-print">
+            <div>
+              <h2 class="panel-title">รายงานสรุปประจำเดือน</h2>
+              <div id="reportPeriodLabel" style="font-size:12.5px;color:var(--ink-soft);">สรุปสถิติการแจ้งซ่อม ประสิทธิภาพ SLA และผลงานทีมช่าง</div>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" id="btnExportReportCsv" class="btn btn-secondary btn-sm">ส่งออก CSV (Excel)</button>
+              <button type="button" id="btnPrintReport" class="btn btn-primary btn-sm">พิมพ์รายงาน / PDF</button>
+            </div>
+          </div>
+
+          <div class="section-box no-print" style="margin-bottom:14px;">
+            <div class="section-box-head">
+              <span class="section-box-title"><span class="tm-section-dot"></span>เลือกเดือนและปี พ.ศ. ที่ต้องการดูรายงาน</span>
+            </div>
+            <div class="section-box-body">
+              <div class="report-controls">
+                <button type="button" id="btnReportPrevMonth" class="btn btn-secondary btn-sm" title="เดือนก่อนหน้า">◀ เดือนก่อน</button>
+                <select id="reportMonthSelect" aria-label="เลือกเดือน"></select>
+                <select id="reportYearSelect" aria-label="เลือกปี พ.ศ."></select>
+                <button type="button" id="btnReportNextMonth" class="btn btn-secondary btn-sm" title="เดือนถัดไป">เดือนถัดไป ▶</button>
+                <button type="button" id="btnReportCurrentMonth" class="btn btn-secondary btn-sm">เดือนปัจจุบัน</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-stack" id="reportContentArea">
+            <!-- 1. Monthly KPI -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">1</span>ภาพรวมตัวชี้วัดประจำเดือน</span>
+                <span id="reportTotalBadge" class="tm-section-count">0 รายการ</span>
+              </div>
+              <div class="section-box-body">
+                <div class="kpi-grid" id="reportKpiGrid" style="margin-bottom:0;"></div>
+              </div>
+            </div>
+
+            <!-- 2. Status & Priority Breakdown -->
+            <div class="form-grid">
+              <div class="section-box">
+                <div class="section-box-head">
+                  <span class="section-box-title"><span class="section-step-num">2</span>สรุปแยกตามสถานะ</span>
+                </div>
+                <div class="section-box-body" id="reportByStatus"></div>
+              </div>
+              <div class="section-box">
+                <div class="section-box-head">
+                  <span class="section-box-title"><span class="section-step-num">3</span>สรุปแยกตามระดับความสำคัญ</span>
+                </div>
+                <div class="section-box-body" id="reportByPriority"></div>
+              </div>
+            </div>
+
+            <!-- 3. Category & Department Breakdown -->
+            <div class="form-grid">
+              <div class="section-box">
+                <div class="section-box-head">
+                  <span class="section-box-title"><span class="section-step-num">4</span>สรุปตามหมวดหมู่งานซ่อม</span>
+                </div>
+                <div class="section-box-body" id="reportByCategory"></div>
+              </div>
+              <div class="section-box">
+                <div class="section-box-head">
+                  <span class="section-box-title"><span class="section-step-num">5</span>แผนก / หน่วยงานที่แจ้งซ่อมสูงสุด</span>
+                </div>
+                <div class="section-box-body" id="reportByDepartment"></div>
+              </div>
+            </div>
+
+            <!-- 4. Technician Performance -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">6</span>สรุปผลงานทีมช่างประจำเดือน</span>
+              </div>
+              <div class="section-box-body">
+                <div class="table-wrap" id="reportTechTable"></div>
+              </div>
+            </div>
+
+            <!-- 5. Detailed Ticket Table -->
+            <div class="section-box">
+              <div class="section-box-head">
+                <span class="section-box-title"><span class="section-step-num">7</span>รายการใบแจ้งซ่อมทั้งหมดในเดือน</span>
+                <span id="reportListCount" class="tm-section-count">0 รายการ</span>
+              </div>
+              <div class="section-box-body">
+                <div class="table-wrap" id="reportTicketTable"></div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

@@ -929,6 +929,43 @@ table.data-table input[type="text"] { min-width: 170px; }
 .qr-batch-card canvas { width: 180px; height: auto; border-radius: 6px; border: 1px solid var(--border); }
 .qr-batch-title { font-weight: 600; font-size: 13.5px; color: var(--ink); }
 
+/* Monthly Summary Report */
+.report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.report-controls select { width: auto; min-width: 140px; flex: 1 1 140px; }
+.report-bar-row { margin-bottom: 10px; }
+.report-bar-row:last-child { margin-bottom: 0; }
+.report-bar-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.report-bar-track {
+  height: 8px;
+  background: var(--border);
+  border-radius: 999px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+.report-bar-fill { height: 100%; border-radius: 999px; }
+.report-print-header {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 2px solid #1e3a8a;
+}
+.report-print-logo { width: 48px; height: 48px; object-fit: contain; }
+tr.report-row-clickable { cursor: pointer; }
+tr.report-row-clickable:hover td { background: var(--primary-soft); }
+
 #qrPrintArea { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1024,6 +1061,11 @@ table.data-table input[type="text"] { min-width: 170px; }
   .qr-batch-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
   .qr-batch-card canvas { width: 100%; max-width: 180px; }
 
+  /* Monthly Report Controls */
+  .report-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .report-controls select { width: 100%; min-width: 0; }
+  #btnReportCurrentMonth { grid-column: 1 / -1; }
+
   /* Modals */
   .modal-backdrop { padding: 10px 8px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .modal { width: 100% !important; max-width: 100% !important; border-radius: 12px; }
@@ -1051,10 +1093,34 @@ table.data-table input[type="text"] { min-width: 170px; }
 
 @media print {
   body { background: #fff !important; margin: 0; padding: 0; }
-  #loginView, #appView, #ticketModal, #profileModal, #adminUserModal, #adminCategoryModal, #adminConfigModal, #confirmDeleteModal, #toast, #loadingBar, #loadingOverlay { display: none !important; }
-  #qrPrintArea { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 14mm; padding: 8mm; background: #fff; }
-  #qrPrintArea.print-single { grid-template-columns: 1fr; justify-items: center; }
+  body:not(.printing-report) #loginView,
+  body:not(.printing-report) #appView,
+  #ticketModal, #profileModal, #adminUserModal, #adminCategoryModal, #adminConfigModal, #confirmDeleteModal, #toast, #loadingBar, #loadingOverlay { display: none !important; }
+  body:not(.printing-report) #qrPrintArea { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 14mm; padding: 8mm; background: #fff; }
+  body:not(.printing-report) #qrPrintArea.print-single { grid-template-columns: 1fr; justify-items: center; }
   .print-poster-item { border: 1px dashed #94a3b8; padding: 4mm; page-break-inside: avoid; break-inside: avoid; text-align: center; }
   .print-poster-item img { width: 100%; max-width: 84mm; height: auto; display: block; margin: 0 auto; }
   #qrPrintArea.print-single .print-poster-item img { max-width: 135mm; }
+
+  /* Monthly Summary Report A4 Print Layout */
+  body.printing-report #loginView,
+  body.printing-report #qrPrintArea,
+  body.printing-report .demo-top-bar,
+  body.printing-report .topbar,
+  body.printing-report .no-print,
+  body.printing-report #sec-tickets,
+  body.printing-report #sec-create,
+  body.printing-report #sec-dashboard,
+  body.printing-report #sec-qrcode,
+  body.printing-report #sec-admin { display: none !important; }
+  body.printing-report #appView,
+  body.printing-report #sec-report { display: block !important; }
+  body.printing-report .container { max-width: 100%; padding: 0; margin: 0; }
+  body.printing-report .panel { border: none; box-shadow: none; padding: 6mm; margin: 0; }
+  body.printing-report .report-print-header { display: flex !important; }
+  body.printing-report .section-box { break-inside: avoid; page-break-inside: avoid; margin-bottom: 10px; }
+  body.printing-report .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 8px; }
+  body.printing-report .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
+  body.printing-report .table-wrap { overflow: visible !important; }
+  body.printing-report table.data-table { font-size: 11px; }
 }
